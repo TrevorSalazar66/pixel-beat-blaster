@@ -171,7 +171,7 @@ export function SettingsModal({
                         !d.toggle
                           ? "text-muted-foreground"
                           : on
-                            ? "text-neon-green"
+                            ? "text-neon-cyan"
                             : "text-neon-red"
                       }`}
                     >
