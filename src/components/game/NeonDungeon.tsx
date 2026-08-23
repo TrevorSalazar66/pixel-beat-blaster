@@ -228,6 +228,13 @@ export function NeonDungeon() {
   const { settings, update: updateSettings } = useGameSettings();
   const hudLayout = useHudLayout(orientation);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cheats, setCheats] = useState<CheatState>({});
+  const applyCheat = (code: string) => {
+    const def = findCheat(code);
+    if (!def || !def.toggle) return;
+    setCheats((c) => ({ ...c, [def.code]: !c[def.code] }));
+  };
+
   const [hudEditing, setHudEditing] = useState(false);
   const touchInput = useRef(createTouchInput());
   const settingsRef = useRef(settings);
