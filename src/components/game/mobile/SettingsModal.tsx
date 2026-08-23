@@ -103,7 +103,7 @@ export function SettingsModal({
               </div>
             </div>
           </div>
-        ) : (
+        ) : tab === "ui" ? (
           <div className="flex flex-col gap-3">
             <p className="font-pixel text-[8px] leading-relaxed text-muted-foreground">
               Ative o modo de edição e arraste minimapa, atributos e botões livremente. As posições
