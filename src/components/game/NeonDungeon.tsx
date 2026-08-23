@@ -2403,6 +2403,9 @@ export function NeonDungeon() {
             }}
             onResetLayout={hudLayout.reset}
             onClose={() => setSettingsOpen(false)}
+            cheats={cheats}
+            onCheat={applyCheat}
+
           />
         )}
 
