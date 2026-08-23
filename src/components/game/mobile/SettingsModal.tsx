@@ -128,7 +128,62 @@ export function SettingsModal({
               Restaurar padrão
             </button>
           </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <p className="font-pixel text-[8px] leading-relaxed text-muted-foreground">
+              Digite um código mestre e toque em aplicar.
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") applyCode();
+                }}
+                placeholder="CM1"
+                className="min-w-0 flex-1 rounded-sm border border-neon-cyan/50 bg-background px-2 py-2 font-pixel text-[9px] uppercase text-neon-cyan outline-none"
+              />
+              <button
+                type="button"
+                onClick={applyCode}
+                className="rounded-sm border border-neon-yellow bg-neon-yellow/15 px-3 py-2 font-pixel text-[9px] uppercase text-neon-yellow"
+              >
+                Aplicar
+              </button>
+            </div>
+            {feedback && (
+              <p className="font-pixel text-[8px] uppercase text-neon-magenta">{feedback}</p>
+            )}
+            <div className="max-h-52 overflow-y-auto pr-1">
+              {CHEAT_DEFS.map((d) => {
+                const on = !!cheats[d.code];
+                return (
+                  <div
+                    key={d.code}
+                    className="flex items-center justify-between gap-2 border-b border-muted/40 py-1.5"
+                  >
+                    <span className="font-pixel text-[8px] uppercase text-neon-cyan">{d.code}</span>
+                    <span className="flex-1 font-pixel text-[7px] leading-relaxed text-muted-foreground">
+                      {d.label}
+                    </span>
+                    <span
+                      className={`font-pixel text-[7px] uppercase ${
+                        !d.toggle
+                          ? "text-muted-foreground"
+                          : on
+                            ? "text-neon-green"
+                            : "text-neon-red"
+                      }`}
+                    >
+                      {!d.toggle ? "ação" : on ? "ligado" : "desligado"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
+
 
         <button
           type="button"
