@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { GameSettings } from "./types";
+import { CHEAT_DEFS, findCheat, type CheatState } from "../dungeon/cheats";
 
 type Props = {
   settings: GameSettings;
@@ -8,6 +9,8 @@ type Props = {
   onToggleEditing: (v: boolean) => void;
   onResetLayout: () => void;
   onClose: () => void;
+  cheats?: CheatState;
+  onCheat?: (code: string) => void;
 };
 
 export function SettingsModal({
@@ -17,14 +20,33 @@ export function SettingsModal({
   onToggleEditing,
   onResetLayout,
   onClose,
+  cheats = {},
+  onCheat,
 }: Props) {
-  const [tab, setTab] = useState<"game" | "ui">("game");
+  const [tab, setTab] = useState<"game" | "ui" | "codes">("game");
+  const [codeInput, setCodeInput] = useState("");
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const applyCode = () => {
+    const def = findCheat(codeInput);
+    if (!def) {
+      setFeedback("Código inválido");
+      return;
+    }
+    onCheat?.(def.code);
+    setFeedback(
+      def.toggle
+        ? `${def.code}: ${cheats[def.code] ? "desligado" : "ligado"}`
+        : `${def.code} aplicado`,
+    );
+    setCodeInput("");
+  };
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/92 p-4">
       <div className="w-full max-w-sm rounded-lg border border-neon-purple/60 bg-panel p-4">
         <div className="mb-4 flex gap-2">
-          {(["game", "ui"] as const).map((t) => (
+          {(["game", "ui", "codes"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -35,10 +57,11 @@ export function SettingsModal({
                   : "border-muted text-muted-foreground"
               }`}
             >
-              {t === "game" ? "Ajustes" : "Editar UI"}
+              {t === "game" ? "Ajustes" : t === "ui" ? "Editar UI" : "Códigos"}
             </button>
           ))}
         </div>
+
 
         {tab === "game" ? (
           <div className="flex flex-col gap-4">
