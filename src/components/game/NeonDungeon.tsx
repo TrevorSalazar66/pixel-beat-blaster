@@ -3,6 +3,8 @@ import { getAudio, playDeath, playTrack, setMasterVolume, type TrackId } from "@
 import { TouchControls } from "./mobile/TouchControls";
 import { MobileHUD } from "./mobile/MobileHUD";
 import { SettingsModal } from "./mobile/SettingsModal";
+import { findCheat, type CheatState } from "./dungeon/cheats";
+
 import { DeviceModal } from "./mobile/DeviceModal";
 import { createTouchInput } from "./mobile/types";
 import { detectDevice, useGameSettings, useOrientation } from "@/hooks/useMobileControls";
@@ -228,6 +230,13 @@ export function NeonDungeon() {
   const { settings, update: updateSettings } = useGameSettings();
   const hudLayout = useHudLayout(orientation);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cheats, setCheats] = useState<CheatState>({});
+  const applyCheat = (code: string) => {
+    const def = findCheat(code);
+    if (!def || !def.toggle) return;
+    setCheats((c) => ({ ...c, [def.code]: !c[def.code] }));
+  };
+
   const [hudEditing, setHudEditing] = useState(false);
   const touchInput = useRef(createTouchInput());
   const settingsRef = useRef(settings);
@@ -2394,6 +2403,9 @@ export function NeonDungeon() {
             }}
             onResetLayout={hudLayout.reset}
             onClose={() => setSettingsOpen(false)}
+            cheats={cheats}
+            onCheat={applyCheat}
+
           />
         )}
 

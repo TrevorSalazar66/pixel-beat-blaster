@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { GameSettings } from "./types";
+import { CHEAT_DEFS, findCheat, type CheatState } from "../dungeon/cheats";
 
 type Props = {
   settings: GameSettings;
@@ -8,6 +9,8 @@ type Props = {
   onToggleEditing: (v: boolean) => void;
   onResetLayout: () => void;
   onClose: () => void;
+  cheats?: CheatState;
+  onCheat?: (code: string) => void;
 };
 
 export function SettingsModal({
@@ -17,14 +20,33 @@ export function SettingsModal({
   onToggleEditing,
   onResetLayout,
   onClose,
+  cheats = {},
+  onCheat,
 }: Props) {
-  const [tab, setTab] = useState<"game" | "ui">("game");
+  const [tab, setTab] = useState<"game" | "ui" | "codes">("game");
+  const [codeInput, setCodeInput] = useState("");
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const applyCode = () => {
+    const def = findCheat(codeInput);
+    if (!def) {
+      setFeedback("Código inválido");
+      return;
+    }
+    onCheat?.(def.code);
+    setFeedback(
+      def.toggle
+        ? `${def.code}: ${cheats[def.code] ? "desligado" : "ligado"}`
+        : `${def.code} aplicado`,
+    );
+    setCodeInput("");
+  };
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/92 p-4">
       <div className="w-full max-w-sm rounded-lg border border-neon-purple/60 bg-panel p-4">
         <div className="mb-4 flex gap-2">
-          {(["game", "ui"] as const).map((t) => (
+          {(["game", "ui", "codes"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -35,10 +57,11 @@ export function SettingsModal({
                   : "border-muted text-muted-foreground"
               }`}
             >
-              {t === "game" ? "Ajustes" : "Editar UI"}
+              {t === "game" ? "Ajustes" : t === "ui" ? "Editar UI" : "Códigos"}
             </button>
           ))}
         </div>
+
 
         {tab === "game" ? (
           <div className="flex flex-col gap-4">
@@ -80,7 +103,7 @@ export function SettingsModal({
               </div>
             </div>
           </div>
-        ) : (
+        ) : tab === "ui" ? (
           <div className="flex flex-col gap-3">
             <p className="font-pixel text-[8px] leading-relaxed text-muted-foreground">
               Ative o modo de edição e arraste minimapa, atributos e botões livremente. As posições
@@ -105,7 +128,62 @@ export function SettingsModal({
               Restaurar padrão
             </button>
           </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <p className="font-pixel text-[8px] leading-relaxed text-muted-foreground">
+              Digite um código mestre e toque em aplicar.
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") applyCode();
+                }}
+                placeholder="CM1"
+                className="min-w-0 flex-1 rounded-sm border border-neon-cyan/50 bg-background px-2 py-2 font-pixel text-[9px] uppercase text-neon-cyan outline-none"
+              />
+              <button
+                type="button"
+                onClick={applyCode}
+                className="rounded-sm border border-neon-yellow bg-neon-yellow/15 px-3 py-2 font-pixel text-[9px] uppercase text-neon-yellow"
+              >
+                Aplicar
+              </button>
+            </div>
+            {feedback && (
+              <p className="font-pixel text-[8px] uppercase text-neon-magenta">{feedback}</p>
+            )}
+            <div className="max-h-52 overflow-y-auto pr-1">
+              {CHEAT_DEFS.map((d) => {
+                const on = !!cheats[d.code];
+                return (
+                  <div
+                    key={d.code}
+                    className="flex items-center justify-between gap-2 border-b border-muted/40 py-1.5"
+                  >
+                    <span className="font-pixel text-[8px] uppercase text-neon-cyan">{d.code}</span>
+                    <span className="flex-1 font-pixel text-[7px] leading-relaxed text-muted-foreground">
+                      {d.label}
+                    </span>
+                    <span
+                      className={`font-pixel text-[7px] uppercase ${
+                        !d.toggle
+                          ? "text-muted-foreground"
+                          : on
+                            ? "text-neon-cyan"
+                            : "text-neon-red"
+                      }`}
+                    >
+                      {!d.toggle ? "ação" : on ? "ligado" : "desligado"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
+
 
         <button
           type="button"
