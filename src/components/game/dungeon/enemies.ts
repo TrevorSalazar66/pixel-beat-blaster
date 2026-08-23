@@ -68,7 +68,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_synth_lord",
     name: "O Maestro Subwoofer",
-    hpBase: 210,
+    hpBase: 630,
     damageBase: 3,
     speed: 1.25,
     behavior: "BOSS_PATTERN_WAVES_AND_PROJECTILES",
@@ -77,7 +77,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_bouncer",
     name: "Sub-Esfera Ricochete",
-    hpBase: 190,
+    hpBase: 570,
     damageBase: 3,
     speed: 0,
     behavior: "BOSS_BOUNCE_SPLIT",
@@ -87,7 +87,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_trigon",
     name: "Trigon Espiral",
-    hpBase: 200,
+    hpBase: 600,
     damageBase: 3,
     speed: 0.7,
     behavior: "BOSS_TRI_SPIRAL",

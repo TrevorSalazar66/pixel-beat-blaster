@@ -757,17 +757,6 @@ export function NeonDungeon() {
         // Shield Snare: 0.5s de invulnerabilidade + reflete tiros inimigos
         shield.current = Math.max(shield.current, 0.5);
         invuln.current = Math.max(invuln.current, 0.5);
-        for (const sh of shots.current) {
-          if (!sh.hostile) continue;
-          if (Math.hypot(sh.x - cx, sh.y - cy) < 150) {
-            sh.hostile = false;
-            sh.vx *= -1;
-            sh.vy *= -1;
-            sh.color = "#2ec8ff";
-            sh.shape = "star";
-            sh.hit = new Set<string>();
-          }
-        }
         blasts.current.push({ x: cx, y: cy, t: 0, hit: new Set(), color: "#2ec8ff", dmg: 0 });
         return;
       }
@@ -782,22 +771,12 @@ export function NeonDungeon() {
           dmg: 1,
           speed: 150,
           maxT: 0.55,
-          stun: 1.5,
         });
-        shots.current = shots.current.filter(
-          (sh) => !(sh.hostile && sh.fuse && Math.hypot(sh.x - cx, sh.y - cy) < 130),
-        );
-        for (const e of r.enemies) {
-          if (Math.hypot(e.x - cx, e.y - cy) < 110) e.stun = Math.max(e.stun, 1.5);
-        }
         return;
       }
       // Base: pulso de repulsao + anula projeteis inimigos proximos
       shield.current = Math.max(shield.current, 0.25);
       blasts.current.push({ x: cx, y: cy, t: 0, hit: new Set(), color: "#2ec8ff", dmg: 3 });
-      shots.current = shots.current.filter(
-        (sh) => !sh.hostile || Math.hypot(sh.x - cx, sh.y - cy) > 170,
-      );
       for (const e of r.enemies) {
         const dx = e.x - cx;
         const dy = e.y - cy;
@@ -1712,8 +1691,10 @@ export function NeonDungeon() {
             return false;
           }
           if (s.hostile) {
-            if (shield.current > 0) return false;
-            if (Math.hypot(s.x - player.current.x, s.y - player.current.y) < SIZE / 2 + s.r) {
+            if (
+              shield.current <= 0 &&
+              Math.hypot(s.x - player.current.x, s.y - player.current.y) < SIZE / 2 + s.r
+            ) {
               damagePlayer(s.dmg);
               return false;
             }
@@ -1776,7 +1757,6 @@ export function NeonDungeon() {
                 b.hit.add(e.uid);
                 e.hp -= b.dmg ?? 4;
                 e.hitFlash = 0.15;
-                if (b.stun) e.stun = Math.max(e.stun, b.stun);
               }
             }
           }
