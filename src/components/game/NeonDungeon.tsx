@@ -3,6 +3,8 @@ import { getAudio, playDeath, playTrack, setMasterVolume, type TrackId } from "@
 import { TouchControls } from "./mobile/TouchControls";
 import { MobileHUD } from "./mobile/MobileHUD";
 import { SettingsModal } from "./mobile/SettingsModal";
+import { findCheat, type CheatState } from "./dungeon/cheats";
+
 import { DeviceModal } from "./mobile/DeviceModal";
 import { createTouchInput } from "./mobile/types";
 import { detectDevice, useGameSettings, useOrientation } from "@/hooks/useMobileControls";
