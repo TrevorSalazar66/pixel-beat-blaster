@@ -195,7 +195,8 @@ export type FloorOptions = {
 };
 
 export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
-  const target = Math.min(14, 7 + Math.floor(level / 2));
+  /* Minimo de 6 salas (B1–B3), somando +1 sala a cada 3 andares (ate o limite da grade 5x5) */
+  const target = Math.min(GRID * GRID, 6 + Math.floor(Math.max(0, level - 1) / 3));
   const portalTier = getPortalTier(level);
   const cells = new Map<string, { x: number; y: number }>();
   let cx = 2;
@@ -245,13 +246,34 @@ export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
   rooms[startId]!.type = "SPAWN";
   rooms[startId]!.state = "CLEARED";
 
-  // boss = farthest manhattan distance from spawn
+  // Calcula distancia real em passos (BFS) a partir da sala de origem para colocar o boss num extremo mais distante
+  const bfsDist: Record<string, number> = { [startId]: 0 };
+  const queue: string[] = [startId];
+  while (queue.length > 0) {
+    const curId = queue.shift()!;
+    const curRoom = rooms[curId]!;
+    const nextDist = (bfsDist[curId] ?? 0) + 1;
+    for (const d of curRoom.doors) {
+      const dd = dirDelta(d.direction);
+      const nid = key(curRoom.gridX + dd.dx, curRoom.gridY + dd.dy);
+      if (rooms[nid] && bfsDist[nid] === undefined) {
+        bfsDist[nid] = nextDist;
+        queue.push(nid);
+      }
+    }
+  }
+
+  const otherRooms = Object.values(rooms).filter((r) => r.id !== startId);
+  const extremes = otherRooms.filter((r) => r.doors.length === 1);
+  const bossPool = extremes.length > 0 ? extremes : otherRooms;
   let bossId = startId;
-  let best = -1;
-  for (const r of Object.values(rooms)) {
-    const d = Math.abs(r.gridX - 2) + Math.abs(r.gridY - 2);
-    if (d > best) {
-      best = d;
+  let bestScore = -1;
+  for (const r of bossPool) {
+    const manhattan = Math.abs(r.gridX - 2) + Math.abs(r.gridY - 2);
+    const steps = bfsDist[r.id] ?? manhattan;
+    const score = steps * 10 + manhattan;
+    if (score > bestScore) {
+      bestScore = score;
       bossId = r.id;
     }
   }
