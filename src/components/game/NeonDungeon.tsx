@@ -919,6 +919,7 @@ export function NeonDungeon() {
     const stepDur = 60 / Math.max(40, bpmRef.current) / 4 / settingsRef.current.gameSpeed;
 
     const shoot = (opts: Partial<Shot> & { vx: number; vy: number }) => {
+      if (shots.current.length >= 140) return;
       shots.current.push({
         x: cx,
         y: cy,
@@ -1257,7 +1258,7 @@ export function NeonDungeon() {
     let next = ac.currentTime + 0.06;
     let step = 0;
     let raf = 0;
-    const timers: number[] = [];
+    const timers = new Set<number>();
 
     const tick = () => {
       /* Se o navegador ainda bloqueou autoplay, aguarda o primeiro gesto sem travar no passo 0 */
@@ -1280,21 +1281,21 @@ export function NeonDungeon() {
             if (cellA && track) playTrack(track.id, when, cellA.variant);
           });
         }
-        timers.push(
-          window.setTimeout(
-            () => {
-              setCurrentStep(s);
-              handleStep();
-              if (!mutedRef.current) {
-                patternRef.current.forEach((row, t) => {
-                  const cell = row[s];
-                  if (cell) fire(t, cell.rare, cell.variant);
-                });
-              }
-            },
-            Math.max(0, (when - ac.currentTime) * 1000),
-          ),
+        const id = window.setTimeout(
+          () => {
+            timers.delete(id);
+            setCurrentStep(s);
+            handleStep();
+            if (!mutedRef.current) {
+              patternRef.current.forEach((row, t) => {
+                const cell = row[s];
+                if (cell) fire(t, cell.rare, cell.variant);
+              });
+            }
+          },
+          Math.max(0, (when - ac.currentTime) * 1000),
         );
+        timers.add(id);
         next += stepDur;
         step = (step + (reverseRef.current ? -1 : 1) + STEPS) % STEPS;
       }
@@ -1303,7 +1304,8 @@ export function NeonDungeon() {
     tick();
     return () => {
       cancelAnimationFrame(raf);
-      timers.forEach(clearTimeout);
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
       setCurrentStep(-1);
     };
   }, [running, fire, handleStep, bpm, bpmMod, paused, mapOpen, dead, transition, settings.gameSpeed]);
