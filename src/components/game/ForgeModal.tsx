@@ -1,12 +1,11 @@
 import type { TrackId } from "@/lib/chiptune";
-import { TRACKS, VARIANTS } from "./tracks";
+import { TRACKS, VARIANTS, getBlockCount, type BlockInventory } from "./tracks";
 import { FORGE_INPUT, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
 
 type Props = {
   level: number;
   coins: number;
-  inventory: Record<TrackId, number>;
-  varInventory: Record<TrackId, [number, number]>;
+  inventory: BlockInventory;
   message: string | null;
   onForge: (track: TrackId) => void;
   onClose: () => void;
@@ -18,7 +17,6 @@ export function ForgeModal({
   level,
   coins,
   inventory,
-  varInventory,
   message,
   onForge,
   onClose,
@@ -44,16 +42,20 @@ export function ForgeModal({
       </div>
 
       <p className="font-pixel text-[7px] leading-relaxed text-muted-foreground">
-        Junte {FORGE_INPUT} blocos normais iguais + taxa de {fee} ♪ (andar B{level}). Resultado:{" "}
-        {100 - pct * 2}% bloco normal · {pct}% variação A · {pct}% variação B. Blocos já colocados
-        no sequenciador têm variação fixa.
+        Junte {FORGE_INPUT} blocos A iguais + taxa de {fee} ♪ (andar B{level}). Pode gerar variação{" "}
+        B ({pct}%), C ({pct}%) ou uma versão rara Plus (+) (8%)!
       </p>
 
       <div className="grid gap-2 sm:grid-cols-2">
         {TRACKS.map((track) => {
-          const have = inventory[track.id] ?? 0;
-          const vars = varInventory[track.id] ?? [0, 0];
-          const can = (infiniteBlocks || have >= FORGE_INPUT) && (infiniteCoins || coins >= fee);
+          const haveA = getBlockCount(inventory, track.id, 0, false);
+          const haveB = getBlockCount(inventory, track.id, 1, false);
+          const haveC = getBlockCount(inventory, track.id, 2, false);
+          const havePlus =
+            getBlockCount(inventory, track.id, 0, true) +
+            getBlockCount(inventory, track.id, 1, true) +
+            getBlockCount(inventory, track.id, 2, true);
+          const can = (infiniteBlocks || haveA >= FORGE_INPUT) && (infiniteCoins || coins >= fee);
           return (
             <button
               key={track.id}
@@ -69,11 +71,11 @@ export function ForgeModal({
             >
               <span>{track.short}</span>
               <span className="text-muted-foreground">
-                normais {infiniteBlocks ? "∞" : `x${have}`} · A {infiniteBlocks ? "∞" : `x${vars[0]}`} · B{" "}
-                {infiniteBlocks ? "∞" : `x${vars[1]}`}
+                A {infiniteBlocks ? "∞" : `x${haveA}`} · B {infiniteBlocks ? "∞" : `x${haveB}`} · C{" "}
+                {infiniteBlocks ? "∞" : `x${haveC}`} · + {infiniteBlocks ? "∞" : `x${havePlus}`}
               </span>
               <span className="text-neon-yellow">
-                forjar · {FORGE_INPUT} blocos + {fee} ♪
+                forjar · {FORGE_INPUT} blocos A + {fee} ♪
               </span>
               <span className="text-muted-foreground">
                 {VARIANTS[track.id][1]} / {VARIANTS[track.id][2]}

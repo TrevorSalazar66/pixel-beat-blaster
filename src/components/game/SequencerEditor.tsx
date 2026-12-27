@@ -1,15 +1,23 @@
 import { useState } from "react";
 import type { TrackId } from "@/lib/chiptune";
-import { STEPS, TRACKS, VARIANTS, VARIANT_TAG, type Pattern, type Variant } from "./tracks";
+import {
+  ALL_BLOCK_SPECS,
+  STEPS,
+  TRACKS,
+  VARIANTS,
+  blockTag,
+  getBlockCount,
+  type BlockInventory,
+  type Pattern,
+  type Variant,
+} from "./tracks";
 
 type Sel = { track: TrackId; rare: boolean; variant: Variant } | null;
 type Mode = "place" | "remove";
 
 type Props = {
   pattern: Pattern;
-  inventory: Record<TrackId, number>;
-  rareInventory: Record<TrackId, number>;
-  varInventory: Record<TrackId, [number, number]>;
+  inventory: BlockInventory;
   bpm: number;
   currentStep: number;
   onPlace: (
@@ -25,8 +33,6 @@ type Props = {
 export function SequencerEditor({
   pattern,
   inventory,
-  rareInventory,
-  varInventory,
   bpm,
   currentStep,
   onPlace,
@@ -49,17 +55,19 @@ export function SequencerEditor({
       if (sel.track !== trackId) return;
       onPlace(t, s, sel);
       if (!infiniteBlocks) {
-        const left = sel.rare
-          ? (rareInventory[sel.track] ?? 0)
-          : sel.variant === 0
-            ? (inventory[sel.track] ?? 0)
-            : ((varInventory[sel.track] ?? [0, 0])[sel.variant - 1] ?? 0);
+        const left = getBlockCount(inventory, sel.track, sel.variant, sel.rare);
         if (left - 1 <= 0) setSel(null);
       }
     } else if (cell) {
       onRemove(t, s);
     }
   };
+
+  const hasAnyBlock =
+    infiniteBlocks ||
+    TRACKS.some((t) =>
+      ALL_BLOCK_SPECS.some(({ variant, rare }) => getBlockCount(inventory, t.id, variant, rare) > 0),
+    );
 
   return (
     <div className="safe-mobile-shell absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-background/97 p-3 backdrop-blur-sm sm:p-4">
@@ -79,7 +87,7 @@ export function SequencerEditor({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {(["place", "remove"] as const).map((m) => (
           <button
             key={m}
@@ -94,6 +102,12 @@ export function SequencerEditor({
             {m === "place" ? "Colocar" : "Remover"}
           </button>
         ))}
+        {sel && (
+          <span className="font-pixel text-[7px] text-neon-yellow">
+            {VARIANTS[sel.track][sel.variant]}
+            {sel.rare ? " · PLUS (+)" : ""}
+          </span>
+        )}
       </div>
 
       <div className="-mx-1 overflow-x-auto px-1 pb-1">
@@ -116,7 +130,7 @@ export function SequencerEditor({
                       type="button"
                       aria-label={`${track.short} passo ${s + 1}`}
                       onClick={() => clickSlot(t, s)}
-                      className="flex h-9 items-center justify-center rounded-xs border font-pixel text-[7px] transition-all sm:h-8"
+                      className="flex h-9 items-center justify-center rounded-xs border font-pixel text-[6px] transition-all sm:h-8 sm:text-[7px]"
                       style={{
                         borderColor:
                           currentStep === s ? "#ffffff" : isTarget ? track.color : `${track.color}55`,
@@ -126,7 +140,7 @@ export function SequencerEditor({
                         color: "#0d0f18",
                       }}
                     >
-                      {cell ? VARIANT_TAG[cell.variant] : ""}
+                      {cell ? blockTag(cell.variant, cell.rare) : ""}
                     </button>
                   );
                 })}
@@ -138,56 +152,47 @@ export function SequencerEditor({
 
       <div className="rounded-lg border border-neon-purple/40 bg-panel p-3">
         <div className="mb-3 font-pixel text-[8px] uppercase tracking-widest text-neon-purple">
-          Mochila de Blocos
+          Mochila de Blocos (A · B · C · +)
         </div>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-2.5">
           {TRACKS.flatMap((track) =>
-            (
-              [
-                { rare: false, variant: 0 as Variant },
-                { rare: true, variant: 0 as Variant },
-                { rare: false, variant: 1 as Variant },
-                { rare: false, variant: 2 as Variant },
-              ] as const
-            ).map(({ rare, variant }) => {
-              const vars = varInventory[track.id] ?? [0, 0];
+            ALL_BLOCK_SPECS.map(({ variant, rare }) => {
               const count = infiniteBlocks
                 ? 999
-                : rare
-                  ? (rareInventory[track.id] ?? 0)
-                  : variant === 0
-                    ? (inventory[track.id] ?? 0)
-                    : (vars[variant - 1] ?? 0);
+                : getBlockCount(inventory, track.id, variant, rare);
               if (count <= 0) return null;
               const active =
                 sel?.track === track.id && sel.rare === rare && sel.variant === variant;
+              const tag = blockTag(variant, rare);
               return (
                 <button
-                  key={`${track.id}-${rare}-${variant}`}
+                  key={`${track.id}-${variant}-${rare ? 1 : 0}`}
                   type="button"
-                  title={VARIANTS[track.id][variant]}
+                  title={`${VARIANTS[track.id][variant]}${rare ? " — Versão Plus (+)" : ""}`}
                   onClick={() => {
                     setSel(active ? null : { track: track.id, rare, variant });
                     setMode("place");
                   }}
                   className="flex h-16 w-20 flex-col items-center justify-center gap-1 rounded-md border font-pixel text-[7px] uppercase"
                   style={{
-                    borderColor: track.color,
+                    borderColor: rare ? "#ffffff" : track.color,
                     background: active ? `${track.color}33` : "transparent",
                     color: track.color,
                     boxShadow: active ? `0 0 14px ${track.color}` : "none",
                   }}
                 >
                   <span
-                    className="flex h-4 w-4 items-center justify-center rounded-[2px] text-[6px] text-background"
+                    className="flex h-5 min-w-5 items-center justify-center rounded-[2px] px-1 text-[6px] text-background"
                     style={{
                       background: rare ? "#ffffff" : track.color,
                       boxShadow: `0 0 10px ${track.color}`,
                     }}
                   >
-                    {VARIANT_TAG[variant]}
+                    {tag}
                   </span>
-                  {rare ? `${track.short}+` : `${track.short}${VARIANT_TAG[variant]}`}
+                  <span>
+                    {track.short} {tag}
+                  </span>
                   <span className="text-muted-foreground">
                     {infiniteBlocks ? "∞" : `x${count}`}
                   </span>
@@ -195,25 +200,17 @@ export function SequencerEditor({
               );
             }),
           )}
-          {!infiniteBlocks &&
-            TRACKS.every(
-            (t) =>
-              (inventory[t.id] ?? 0) <= 0 &&
-              (rareInventory[t.id] ?? 0) <= 0 &&
-              ((varInventory[t.id] ?? [0, 0])[0] ?? 0) <= 0 &&
-              ((varInventory[t.id] ?? [0, 0])[1] ?? 0) <= 0,
-          ) && (
+          {!hasAnyBlock && (
             <span className="font-pixel text-[8px] text-muted-foreground">
-              Mochila vazia — derrote inimigos para coletar blocos.
+              Mochila vazia — limpe salas de combate para coletar blocos A.
             </span>
           )}
         </div>
       </div>
 
       <p className="font-pixel text-[7px] leading-relaxed text-muted-foreground">
-        Clique num bloco da mochila e depois num passo da trilha. A variação do bloco é fixa: só a
-        Forja (sala ⚒) transforma blocos normais iguais em variações A ou B. O loop continua tocando
-        em background.
+        Blocos vão de A até C, cada um com versão pura e Plus (+). Versões Plus (+) são raras e
+        adicionam dano extra e congelamento ultracurto. O loop continua tocando em background.
       </p>
     </div>
   );

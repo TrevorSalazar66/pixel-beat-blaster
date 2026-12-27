@@ -1,4 +1,4 @@
-import { STEPS, TRACKS, VARIANT_TAG, type Pattern } from "./tracks";
+import { STEPS, TRACKS, blockTag, type Pattern } from "./tracks";
 
 type Props = {
   pattern: Pattern;
@@ -61,7 +61,7 @@ export function Sequencer({
                       opacity: cell ? 1 : 0.6,
                     }}
                   >
-                    {cell ? VARIANT_TAG[cell.variant] : ""}
+                    {cell ? blockTag(cell.variant, cell.rare) : ""}
                   </div>
                 );
               })}

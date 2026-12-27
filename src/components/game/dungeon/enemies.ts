@@ -289,6 +289,8 @@ export type Enemy = {
   splits?: number;
   /** tempo restante congelado (Chao Congelado: slow por 5s) */
   chillT?: number;
+  /** desaceleracao leve por blocos do Mix (-25% velocidade, sem repulsao) */
+  slowT?: number;
   /** tempo restante sob acido (Chao Acido) */
   acidT?: number;
   acidTick?: number;

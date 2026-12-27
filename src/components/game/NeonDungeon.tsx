@@ -19,7 +19,18 @@ import { Sequencer } from "./Sequencer";
 import { SequencerEditor } from "./SequencerEditor";
 import { HUD } from "./HUD";
 import { MapModal } from "./MapModal";
-import { STEPS, TRACKS, countNotes, createPattern, type Pattern, type Variant } from "./tracks";
+import {
+  STEPS,
+  TRACKS,
+  blockKey,
+  blockTag,
+  countNotes,
+  createPattern,
+  getBlockCount,
+  type BlockInventory,
+  type Pattern,
+  type Variant,
+} from "./tracks";
 import { PILLAR_HP, ROOM_H, ROOM_W, TILE, TILE_PROPS, T } from "./dungeon/tiles";
 import {
   dirDelta,
@@ -154,8 +165,10 @@ type Shot = {
   hostile: boolean;
   pierce: boolean;
   hit?: Set<string>;
-  /** empurra o inimigo atingido (px) */
-  knock?: number;
+  /** desaceleracao leve nos inimigos atingidos (s) */
+  slow?: number;
+  /** congelamento ultracurto exclusivo de blocos Plus (+) (s) */
+  freeze?: number;
   /** explode em area ao impactar */
   explode?: boolean;
   /** persegue o inimigo mais proximo */
@@ -179,9 +192,10 @@ type Blast = {
   speed?: number;
   maxT?: number;
   color?: string;
-  stun?: number;
+  slow?: number | undefined;
+  freeze?: number | undefined;
 };
-/** Poca de som: dano continuo em area (Synth base). */
+/** Poca de som: dano continuo em area (Synth A/C). */
 type Pool = {
   x: number;
   y: number;
@@ -190,21 +204,27 @@ type Pool = {
   life: number;
   dmg: number;
   tick: number;
-  /** empurra inimigos com 30% de chance por tique (SYNTH) */
-  push?: number;
+  /** desaceleracao leve na area (s) */
+  slow?: number;
+  /** congelamento ultracurto exclusivo de blocos Plus (+) (s) */
+  freeze?: number;
 };
-/** Feixe laser continuo (Beam Synth). */
-type Beam = { x: number; y: number; a: number; t: number; life: number; dmg: number; tick: number };
+/** Feixe laser continuo (Synth B). */
+type Beam = {
+  x: number;
+  y: number;
+  a: number;
+  t: number;
+  life: number;
+  dmg: number;
+  tick: number;
+  slow?: number;
+  freeze?: number;
+};
 type Pickup = { x: number; y: number; kind: "block" | "coin"; track?: TrackId; color: string };
 type Pedestal = { x: number; y: number; item: ShopItemId; sold: boolean };
 
-const emptyInv = (): Record<TrackId, number> => ({ kick: 0, snare: 0, hat: 0, synth: 0 });
-const emptyVarInv = (): Record<TrackId, [number, number]> => ({
-  kick: [0, 0],
-  snare: [0, 0],
-  hat: [0, 0],
-  synth: [0, 0],
-});
+const emptyBlockInv = (): BlockInventory => ({});
 
 export function NeonDungeon() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -216,10 +236,7 @@ export function NeonDungeon() {
   const [mutedBeat, setMutedBeat] = useState(false);
   const [paused, setPaused] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [inventory, setInventory] = useState<Record<TrackId, number>>(emptyInv);
-  const [rareInventory, setRareInventory] = useState<Record<TrackId, number>>(emptyInv);
-  /** blocos de variacao A/B: obtidos apenas na Forja */
-  const [varInventory, setVarInventory] = useState<Record<TrackId, [number, number]>>(emptyVarInv);
+  const [blockInv, setBlockInv] = useState<BlockInventory>(emptyBlockInv);
   const [forgeOpen, setForgeOpen] = useState(false);
   const [forgeMsg, setForgeMsg] = useState<string | null>(null);
   const [coins, setCoins] = useState(0);
@@ -349,8 +366,8 @@ export function NeonDungeon() {
   const coinsRef = useRef(coins);
   maxHpRef.current = maxHp;
   coinsRef.current = coins;
-  const invRef = useRef(inventory);
-  invRef.current = inventory;
+  const blockInvRef = useRef(blockInv);
+  blockInvRef.current = blockInv;
   const deadRef = useRef(dead);
   deadRef.current = dead;
   const frozenRef = useRef(false);
@@ -402,22 +419,14 @@ export function NeonDungeon() {
   const room = () => floorRef.current.rooms[roomIdRef.current]!;
 
   /* ---------- editor actions ---------- */
-  /** Move blocos entre as mochilas (normal / raro / variacao A-B). */
+  /** Move blocos na mochila unificada (A/B/C nas versoes pura e Plus +). */
   const giveBlock = useCallback((track: TrackId, rare: boolean, variant: Variant, d: number) => {
-    if (rare) {
-      setRareInventory((inv) => ({ ...inv, [track]: Math.max(0, (inv[track] ?? 0) + d) }));
-    } else if (variant === 0) {
-      setInventory((inv) => ({ ...inv, [track]: Math.max(0, (inv[track] ?? 0) + d) }));
-    } else {
-      setVarInventory((inv) => {
-        const cur = inv[track] ?? [0, 0];
-        const a = cur[0] ?? 0;
-        const bq = cur[1] ?? 0;
-        const next: [number, number] =
-          variant === 1 ? [Math.max(0, a + d), bq] : [a, Math.max(0, bq + d)];
-        return { ...inv, [track]: next };
-      });
-    }
+    const k = blockKey(track, variant, rare);
+    setBlockInv((inv) => {
+      const next = { ...inv, [k]: Math.max(0, (inv[k] ?? 0) + d) };
+      blockInvRef.current = next;
+      return next;
+    });
   }, []);
 
   const placeBlock = useCallback(
@@ -452,36 +461,44 @@ export function NeonDungeon() {
     [giveBlock],
   );
 
-  /* ---------- forja: unica fonte de blocos de variacao ---------- */
+  /* ---------- forja: gera variacoes B, C e raramente versoes Plus (+) ---------- */
   const forge = useCallback(
     (track: TrackId) => {
       const level = floorRef.current.level;
       const fee = forgeFee(level);
       const infCoins = !!cheatsRef.current.CM7;
       const infBlocks = !!cheatsRef.current.CM1;
-      if ((!infCoins && coinsRef.current < fee) || (!infBlocks && (invRef.current[track] ?? 0) < FORGE_INPUT)) {
-        setForgeMsg("Blocos ou notas insuficientes.");
+      const haveA = getBlockCount(blockInvRef.current, track, 0, false);
+      if ((!infCoins && coinsRef.current < fee) || (!infBlocks && haveA < FORGE_INPUT)) {
+        setForgeMsg("Blocos A ou notas insuficientes.");
         return;
       }
       if (!infCoins) addCoins(-fee);
-      if (!infBlocks) {
-        setInventory((inv) => ({
-          ...inv,
-          [track]: Math.max(0, (inv[track] ?? 0) - FORGE_INPUT),
-        }));
-      }
+      if (!infBlocks) giveBlock(track, false, 0, -FORGE_INPUT);
+
       const roll = Math.random();
-      const variant: Variant =
-        roll < FORGE_VARIANT_CHANCE ? 1 : roll < FORGE_VARIANT_CHANCE * 2 ? 2 : 0;
-      giveBlock(track, false, variant, 1);
+      let variant: Variant = 0;
+      let rare = false;
+      if (roll < 0.08) {
+        rare = true;
+        variant = (Math.floor(Math.random() * 3) as Variant);
+      } else if (roll < 0.08 + FORGE_VARIANT_CHANCE) {
+        variant = 1;
+      } else if (roll < 0.08 + FORGE_VARIANT_CHANCE * 2) {
+        variant = 2;
+      }
+      giveBlock(track, rare, variant, 1);
+      const tag = blockTag(variant, rare);
       setForgeMsg(
-        variant === 0
-          ? "A fusão colapsou num bloco normal."
-          : `Forjado: variação ${variant === 1 ? "A" : "B"}!`,
+        rare
+          ? `Forjado bloco raro ${tag}!`
+          : variant === 0
+            ? "A fusão colapsou num bloco A."
+            : `Forjado: variação ${tag}!`,
       );
       playTrack(track);
     },
-    [giveBlock],
+    [addCoins, giveBlock],
   );
 
   /* ---------- helpers ---------- */
@@ -705,9 +722,8 @@ export function NeonDungeon() {
   }, []);
 
   const restart = useCallback(() => {
-    setInventory(emptyInv());
-    setRareInventory(emptyInv());
-    setVarInventory(emptyVarInv());
+    blockInvRef.current = emptyBlockInv();
+    setBlockInv(emptyBlockInv());
     setForgeOpen(false);
     setForgeMsg(null);
     setPattern(createPattern());
@@ -769,10 +785,11 @@ export function NeonDungeon() {
     if (def.id === "bpm") setBpm((b) => b + 10);
     if (def.id === "rare") {
       const track = rollBlock();
-      setRareInventory((inv) => ({ ...inv, [track]: (inv[track] ?? 0) + 1 }));
+      const variant = Math.floor(Math.random() * 3) as Variant;
+      giveBlock(track, true, variant, 1);
     }
     playTrack("synth");
-  }, []);
+  }, [addCoins, giveBlock]);
 
   /* ---- sequencer actions: cada bloco dispara seu efeito a partir do personagem ---- */
   const fire = useCallback((trackIndex: number, rare: boolean, variant: Variant = 0) => {
@@ -800,15 +817,16 @@ export function NeonDungeon() {
         dmg: 6 * dMul,
         hostile: false,
         pierce: rare,
+        freeze: rare ? 0.3 : 0,
         hit: new Set<string>(),
         ...opts,
       } as Shot);
     };
 
     if (track.id === "kick") {
-      /* Acoes ofensivas diretas */
+      /* Acoes ofensivas diretas (A = Pesado, B = Sub-Kick, C = Explosivo) */
       if (variant === 1) {
-        // Sub-Kick: disparo duplo rapido que ricocheteia nas paredes
+        // Kick B (Sub-Kick): disparo duplo rapido que ricocheteia nas paredes
         for (const off of [-0.07, 0.07])
           shoot({
             vx: Math.cos(a + off) * 420,
@@ -818,10 +836,10 @@ export function NeonDungeon() {
             life: 2.2,
             shape: "diamond",
             bounce: 3,
-            knock: Math.random() < 0.05 ? 6 : 0,
+            slow: 1.0,
           });
       } else if (variant === 2) {
-        // Explosive Kick: bomba lenta que explode em area media
+        // Kick C (Explosivo): bomba lenta que explode em area media
         shoot({
           vx: f.x * 240,
           vy: f.y * 240,
@@ -833,16 +851,18 @@ export function NeonDungeon() {
           boomR: 360,
           shape: "circle",
           pierce: false,
+          slow: 1.4,
+          freeze: rare ? 0.35 : 0,
         });
       } else {
-        // Base: projetil pesado (5% de chance de um empurrao curto)
+        // Kick A (Pesado): projetil pesado com leve desaceleracao (sem repulsao)
         shoot({
           vx: f.x * 300,
           vy: f.y * 300,
           r: 8 * sMul,
           dmg: 12 * dMul,
           shape: "square",
-          knock: Math.random() < 0.05 ? 10 : 0,
+          slow: 1.4,
         });
       }
       pulse.current = 1;
@@ -850,9 +870,9 @@ export function NeonDungeon() {
     }
 
     if (track.id === "hat") {
-      /* Velocidade e projecao rapida */
+      /* Velocidade e projecao rapida (A = Leque, B = Dash, C = Teleguiado) */
       if (variant === 1) {
-        // Dash Hat: impulso curto + rastro sonoro que fere quem tocar
+        // Hat B (Dash): impulso curto + poca sonora que desacelera levemente
         const mv = lastMove.current;
         const len = Math.hypot(mv.x, mv.y);
         const dx = len > 0.05 ? mv.x / len : f.x;
@@ -867,9 +887,11 @@ export function NeonDungeon() {
           life: 0.9,
           dmg: 2 * dMul,
           tick: 0,
+          slow: 1.2,
+          freeze: rare ? 0.28 : 0,
         });
       } else if (variant === 2) {
-        // Homing Hat: 2 triangulos teleguiados persistentes
+        // Hat C (Teleguiado): 2 triangulos teleguiados persistentes
         for (const off of [-0.25, 0.25])
           shoot({
             vx: Math.cos(a + off) * 460,
@@ -879,9 +901,10 @@ export function NeonDungeon() {
             life: 3,
             homing: 9,
             shape: "triangle",
+            freeze: rare ? 0.25 : 0,
           });
       } else {
-        // Base: leque triplo rapido
+        // Hat A (Leque): leque triplo rapido
         for (const off of [-0.25, 0, 0.25])
           shoot({
             vx: Math.cos(a + off) * 720,
@@ -890,56 +913,66 @@ export function NeonDungeon() {
             dmg: 2 * dMul,
             life: 1.2,
             shape: "square",
+            freeze: rare ? 0.22 : 0,
           });
       }
       return;
     }
 
     if (track.id === "snare") {
-      /* Defensivo e controle de grupo */
+      /* Controle de area sem repulsao e sem afetar projeteis (A = Slow, B = Escudo, C = Controle) */
       if (variant === 1) {
-        // Shield Snare: 0.5s de invulnerabilidade + reflete tiros inimigos
-        shield.current = Math.max(shield.current, 0.5);
-        invuln.current = Math.max(invuln.current, 0.5);
-        blasts.current.push({ x: cx, y: cy, t: 0, hit: new Set(), color: "#2ec8ff", dmg: 0 });
-        return;
-      }
-      if (variant === 2) {
-        // Stun Snare: paralisa em raio curto por 1.5s e anula bombas
+        // Snare B (Escudo): breve protecao pessoal + pulso leve de desaceleracao
+        invuln.current = Math.max(invuln.current, 0.35);
         blasts.current.push({
           x: cx,
           y: cy,
           t: 0,
           hit: new Set(),
-          color: "#8ad8ff",
-          dmg: 1,
-          speed: 150,
-          maxT: 0.55,
-          stun: 1.5,
+          color: rare ? "#ffffff" : "#2ec8ff",
+          dmg: 1.5 * dMul,
+          speed: 190,
+          maxT: 0.45,
+          slow: 1.8,
+          freeze: rare ? 0.4 : 0,
         });
         return;
       }
-      // Base: pulso de repulsao + anula projeteis inimigos proximos
-      shield.current = Math.max(shield.current, 0.25);
-      blasts.current.push({ x: cx, y: cy, t: 0, hit: new Set(), color: "#2ec8ff", dmg: 3 });
-      for (const e of r.enemies) {
-        const dx = e.x - cx;
-        const dy = e.y - cy;
-        const d = Math.hypot(dx, dy) || 1;
-        if (d < 150) {
-          const kx = e.x + (dx / d) * 46;
-          const ky = e.y + (dy / d) * 46;
-          if (!enemyBlocked(r, kx, e.y, true, e.size)) e.x = kx;
-          if (!enemyBlocked(r, e.x, ky, true, e.size)) e.y = ky;
-          clampToRoom(e);
-        }
+      if (variant === 2) {
+        // Snare C (Controle): onda focada com desaceleracao mais longa; Plus (+) congela brevemente
+        blasts.current.push({
+          x: cx,
+          y: cy,
+          t: 0,
+          hit: new Set(),
+          color: rare ? "#ffffff" : "#8ad8ff",
+          dmg: 2 * dMul,
+          speed: 165,
+          maxT: 0.55,
+          slow: 2.5,
+          freeze: rare ? 0.5 : 0,
+        });
+        return;
       }
+      // Snare A (Pulso Slow): desacelera levemente inimigos na area (sem repulsao nem afetar projeteis)
+      blasts.current.push({
+        x: cx,
+        y: cy,
+        t: 0,
+        hit: new Set(),
+        color: rare ? "#ffffff" : "#2ec8ff",
+        dmg: 3 * dMul,
+        speed: 240,
+        maxT: 0.5,
+        slow: 2.0,
+        freeze: rare ? 0.42 : 0,
+      });
       return;
     }
 
-    /* synth / bass: area e modificadores */
+    /* synth / bass: area e modificadores (A = Poca Slow, B = Laser, C = Vamp Bass) */
     if (variant === 1) {
-      // Beam Synth: dois feixes opostos que varrem a sala durante o step
+      // Synth B (Laser): dois feixes opostos que varrem a sala durante o step
       for (const off of [0, Math.PI])
         beams.current.push({
           x: cx,
@@ -949,11 +982,13 @@ export function NeonDungeon() {
           life: Math.max(0.14, stepDur * 1.4),
           dmg: 4 * dMul,
           tick: 0,
+          slow: 1.2,
+          freeze: rare ? 0.28 : 0,
         });
       return;
     }
     if (variant === 2) {
-      // Vamp Bass: janela de cura + estrelas de sucção lentas
+      // Synth C (Vamp Bass): janela de cura + estrelas teleguiadas + poca com slow leve
       vamp.current = 2;
       for (const off of [-1, 1])
         shoot({
@@ -964,7 +999,8 @@ export function NeonDungeon() {
           life: 2.4,
           homing: 4,
           shape: "star",
-          color: "#3dff9e",
+          color: rare ? "#ffffff" : "#3dff9e",
+          freeze: rare ? 0.3 : 0,
         });
       pools.current.push({
         x: cx,
@@ -974,11 +1010,12 @@ export function NeonDungeon() {
         life: 2,
         dmg: 1.5 * dMul,
         tick: 0,
-        push: 34,
+        slow: 1.5,
+        freeze: rare ? 0.3 : 0,
       });
       return;
     }
-    // Base: poca de som no chao por 2s
+    // Synth A (Poca Slow): poca de som por 2s com desaceleracao leve (sem repulsao)
     pools.current.push({
       x: cx + f.x * 40,
       y: cy + f.y * 40,
@@ -987,7 +1024,8 @@ export function NeonDungeon() {
       life: 2,
       dmg: 3 * dMul,
       tick: 0,
-      push: 40,
+      slow: 1.6,
+      freeze: rare ? 0.3 : 0,
     });
   }, []);
 
@@ -1355,9 +1393,8 @@ export function NeonDungeon() {
           if (Math.hypot(player.current.x - p.x, player.current.y - p.y) < 28) {
             if (p.kind === "coin") coinsGained += 1;
             else if (p.track) {
-              const tr = p.track;
-              setInventory((inv) => ({ ...inv, [tr]: (inv[tr] ?? 0) + 1 }));
-              playTrack(tr);
+              giveBlock(p.track, false, 0, 1);
+              playTrack(p.track);
             }
             return false;
           }
@@ -1432,6 +1469,7 @@ export function NeonDungeon() {
             }
           }
           if ((e.chillT ?? 0) > 0) e.chillT = Math.max(0, (e.chillT ?? 0) - dt);
+          if ((e.slowT ?? 0) > 0) e.slowT = Math.max(0, (e.slowT ?? 0) - dt);
           if ((e.boostT ?? 0) > 0) e.boostT = Math.max(0, (e.boostT ?? 0) - dt);
           if ((e.acidT ?? 0) > 0) {
             e.acidT = Math.max(0, (e.acidT ?? 0) - dt);
@@ -1444,7 +1482,10 @@ export function NeonDungeon() {
           } else {
             e.acidTick = 0;
           }
-          const eStatusMul = ((e.chillT ?? 0) > 0 ? 0.55 : 1) * ((e.boostT ?? 0) > 0 ? 1.45 : 1);
+          const eStatusMul =
+            ((e.chillT ?? 0) > 0 ? 0.55 : 1) *
+            ((e.slowT ?? 0) > 0 ? 0.75 : 1) *
+            ((e.boostT ?? 0) > 0 ? 1.45 : 1);
           const spd = (e.behavior === "SIREN_SPEED_AURA" ? 1 : auraMul) * eStatusMul;
           const ex = player.current.x - e.x;
           const ey = player.current.y - e.y;
@@ -1969,14 +2010,8 @@ export function NeonDungeon() {
               if (Math.hypot(s.x - e.x, s.y - e.y) < e.size / 2 + s.r) {
                 e.hp -= s.dmg;
                 e.hitFlash = 0.15;
-                if (s.knock) {
-                  const sp = Math.hypot(s.vx, s.vy) || 1;
-                  const kx = e.x + (s.vx / sp) * s.knock;
-                  const ky = e.y + (s.vy / sp) * s.knock;
-                  if (!enemyBlocked(cur, kx, e.y, true, e.size)) e.x = kx;
-                  if (!enemyBlocked(cur, e.x, ky, true, e.size)) e.y = ky;
-                  clampToRoom(e);
-                }
+                if (s.slow) e.slowT = Math.max(e.slowT ?? 0, s.slow);
+                if (s.freeze && e.stun <= 0) e.stun = s.freeze;
                 if (s.explode) {
                   blasts.current.push({
                     x: s.x,
@@ -1988,6 +2023,8 @@ export function NeonDungeon() {
                     speed: s.boomR ?? 300,
                     maxT: 0.4,
                     color: s.color,
+                    slow: s.slow,
+                    freeze: s.freeze,
                   });
                   return false;
                 }
@@ -2021,13 +2058,15 @@ export function NeonDungeon() {
                 b.hit.add(e.uid);
                 e.hp -= b.dmg ?? 4;
                 e.hitFlash = 0.15;
+                if (b.slow) e.slowT = Math.max(e.slowT ?? 0, b.slow);
+                if (b.freeze && e.stun <= 0) e.stun = b.freeze;
               }
             }
           }
           return b.t < maxT;
         });
 
-        /* pocas de som: dano continuo em area */
+        /* pocas de som: dano continuo + desaceleracao leve (e micro-freeze em blocos +) */
         pools.current = pools.current.filter((pl) => {
           pl.t += dt;
           pl.tick += dt;
@@ -2039,17 +2078,8 @@ export function NeonDungeon() {
                 e.hp -= pl.dmg;
                 e.hitFlash = 0.1;
                 if (vamp.current > 0) e.vamp = 1.2;
-                /* 30% de chance de empurrar cada inimigo na area do SYNTH */
-                if (pl.push && Math.random() < 0.3) {
-                  const dx = e.x - pl.x;
-                  const dy = e.y - pl.y;
-                  const d = Math.hypot(dx, dy) || 1;
-                  const kx = e.x + (dx / d) * pl.push;
-                  const ky = e.y + (dy / d) * pl.push;
-                  if (!enemyBlocked(cur, kx, e.y, true, e.size)) e.x = kx;
-                  if (!enemyBlocked(cur, e.x, ky, true, e.size)) e.y = ky;
-                  clampToRoom(e);
-                }
+                if (pl.slow) e.slowT = Math.max(e.slowT ?? 0, pl.slow);
+                if (pl.freeze && e.stun <= 0) e.stun = pl.freeze;
               }
             }
           }
@@ -2077,6 +2107,8 @@ export function NeonDungeon() {
                   e.hp -= bm.dmg;
                   e.hitFlash = 0.1;
                   if (vamp.current > 0) e.vamp = 1.2;
+                  if (bm.slow) e.slowT = Math.max(e.slowT ?? 0, bm.slow);
+                  if (bm.freeze && e.stun <= 0) e.stun = bm.freeze;
                 }
               }
             }
@@ -2774,9 +2806,7 @@ export function NeonDungeon() {
         {editorOpen && !dead && (
           <SequencerEditor
             pattern={pattern}
-            inventory={inventory}
-            rareInventory={rareInventory}
-            varInventory={varInventory}
+            inventory={blockInv}
             bpm={Math.max(40, bpm + bpmMod)}
             currentStep={currentStep}
             infiniteBlocks={!!cheats.CM1}
@@ -2790,8 +2820,7 @@ export function NeonDungeon() {
           <ForgeModal
             level={floor.level}
             coins={coins}
-            inventory={inventory}
-            varInventory={varInventory}
+            inventory={blockInv}
             message={forgeMsg}
             infiniteCoins={!!cheats.CM7}
             infiniteBlocks={!!cheats.CM1}
