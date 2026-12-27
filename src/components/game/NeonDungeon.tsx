@@ -370,7 +370,14 @@ export function NeonDungeon() {
   const shots = useRef<Shot[]>([]);
   const blasts = useRef<Blast[]>([]);
   const pickups = useRef<Pickup[]>([]);
+  const roomPickups = useRef<Record<string, Pickup[]>>({});
   const pedestals = useRef<Record<string, Pedestal[]>>({});
+
+  const addCoins = useCallback((delta: number) => {
+    const next = Math.max(0, coinsRef.current + delta);
+    coinsRef.current = next;
+    setCoins(next);
+  }, []);
   const pools = useRef<Pool[]>([]);
   const beams = useRef<Beam[]>([]);
   const dash = useRef({ x: 0, y: 0, t: 0 });
@@ -448,7 +455,7 @@ export function NeonDungeon() {
         setForgeMsg("Blocos ou notas insuficientes.");
         return;
       }
-      if (!infCoins) setCoins((c) => c - fee);
+      if (!infCoins) addCoins(-fee);
       if (!infBlocks) {
         setInventory((inv) => ({
           ...inv,
@@ -676,6 +683,7 @@ export function NeonDungeon() {
     pools.current = [];
     beams.current = [];
     pickups.current = [];
+    roomPickups.current = {};
     pedestals.current = {};
     window.setTimeout(() => setTransition(null), 900);
   }, []);
@@ -687,6 +695,7 @@ export function NeonDungeon() {
     setForgeOpen(false);
     setForgeMsg(null);
     setPattern(createPattern());
+    coinsRef.current = 0;
     setCoins(0);
     setKills(0);
     setBpm(120);
@@ -735,7 +744,7 @@ export function NeonDungeon() {
     const infCoins = !!cheatsRef.current.CM7;
     if (p.sold || (!infCoins && coinsRef.current < cost)) return;
     p.sold = true;
-    if (!infCoins) setCoins((c) => c - cost);
+    if (!infCoins) addCoins(-cost);
     if (def.id === "heal") setHp((h) => Math.min(h + 1, 99));
     if (def.id === "maxhp") {
       setMaxHp((m) => m + 1);
@@ -1250,6 +1259,7 @@ export function NeonDungeon() {
             const nid = key(r.gridX + d.dx, r.gridY + d.dy);
             const nextRoom = floorRef.current.rooms[nid];
             if (nextRoom) {
+              roomPickups.current[r.id] = pickups.current;
               roomIdRef.current = nid;
               setRoomId(nid);
               const back = opposite(dir);
@@ -1261,7 +1271,7 @@ export function NeonDungeon() {
               pools.current = [];
               beams.current = [];
               blasts.current = [];
-              pickups.current = [];
+              pickups.current = roomPickups.current[nid] ?? [];
               enterRoom(nextRoom);
               raf = requestAnimationFrame(loop);
               return;
@@ -1270,11 +1280,20 @@ export function NeonDungeon() {
         }
       }
 
-      /* pickups */
+      /* pickups (com leve magnetismo para coleta responsiva e contagem exata) */
       if (!frozen) {
+        let coinsGained = 0;
         pickups.current = pickups.current.filter((p) => {
-          if (Math.hypot(p.x - player.current.x, p.y - player.current.y) < 24) {
-            if (p.kind === "coin") setCoins((c) => c + 1);
+          const dx = player.current.x - p.x;
+          const dy = player.current.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (p.kind === "coin" && dist < 56 && dist > 1) {
+            const pull = Math.min(dist, 220 * dt);
+            p.x += (dx / dist) * pull;
+            p.y += (dy / dist) * pull;
+          }
+          if (Math.hypot(player.current.x - p.x, player.current.y - p.y) < 28) {
+            if (p.kind === "coin") coinsGained += 1;
             else if (p.track) {
               const tr = p.track;
               setInventory((inv) => ({ ...inv, [tr]: (inv[tr] ?? 0) + 1 }));
@@ -1284,6 +1303,7 @@ export function NeonDungeon() {
           }
           return true;
         });
+        if (coinsGained > 0) addCoins(coinsGained);
       }
 
       /* shop pedestals */
@@ -2645,7 +2665,7 @@ export function NeonDungeon() {
             <div className="flex flex-col items-center gap-1 font-pixel text-[9px] leading-relaxed text-muted-foreground">
               <span>Andar alcançado: B{floor.level}</span>
               <span>Inimigos derrotados: {kills}</span>
-              <span>Notas de ouro: {coins}</span>
+              <span>Notas de ouro: {cheats.CM7 ? "∞" : coins}</span>
               <span>
                 Música criada: {bpm} BPM · {countNotes(pattern)} notas
               </span>
