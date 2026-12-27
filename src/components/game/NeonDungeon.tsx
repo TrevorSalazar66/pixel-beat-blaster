@@ -379,6 +379,7 @@ export function NeonDungeon() {
   const shield = useRef(0);
   const pulse = useRef(0);
   const invuln = useRef(0);
+  const portalReadyAt = useRef(0);
   const spikeT = useRef(0);
   const glitch = useRef(0);
   const forgeNear = useRef(false);
@@ -529,15 +530,24 @@ export function NeonDungeon() {
     return true;
   };
 
-  /** Procura o piso acessivel mais proximo para nao dropar item em buraco/parede. */
+  /** Procura o piso normal (T.FLOOR) mais proximo, evitando armadilhas, botoes de ritmo, portas e portal. */
   const safeDropSpot = (r: Room, px: number, py: number) => {
+    const portalTileX = Math.floor(ROOM_W / 2);
+    const portalTileY = Math.floor(ROOM_H / 2);
+    const hasPortal = r.tiles[portalTileY]?.[portalTileX] === T.PORTAL;
+
     const isOk = (x: number, y: number) => {
       const tx = Math.floor(x / TILE);
       const ty = Math.floor(y / TILE);
       if (tx < 1 || ty < 1 || tx > ROOM_W - 2 || ty > ROOM_H - 2) return false;
       const id = r.tiles[ty]![tx]!;
-      if (id === T.CHASM || id === T.SPIKE || id === T.DOOR || id === T.PORTAL) return false;
-      return !(TILE_PROPS[id]?.solid ?? true);
+      /* Apenas piso normal limpo (exclui paredes, fossos, espinhos, portas, portal e pisos BPM/Amplificador) */
+      if (id !== T.FLOOR) return false;
+      /* Mantem 1 tile de folga ao redor do portal do boss para evitar teleporte acidental ao coletar drops */
+      if (hasPortal && Math.abs(tx - portalTileX) <= 1 && Math.abs(ty - portalTileY) <= 1) {
+        return false;
+      }
+      return true;
     };
     if (isOk(px, py)) return { x: px, y: py };
     const tx = Math.floor(px / TILE);
@@ -552,7 +562,7 @@ export function NeonDungeon() {
         }
       }
     }
-    return { x: W / 2, y: H / 2 };
+    return { x: TILE * 2 + TILE / 2, y: TILE * 2 + TILE / 2 };
   };
 
   /** Pilares destrutiveis absorvem dano ate serem destruidos. */
@@ -584,24 +594,33 @@ export function NeonDungeon() {
     });
   }, []);
 
-  const clearRoom = useCallback((r: Room) => {
+  const clearRoom = useCallback((r: Room, dropReward = true) => {
     r.state = "CLEARED";
     r.doors.forEach((d) => (d.locked = false));
-    const n = r.type === "BOSS" ? 3 : 1;
-    for (let i = 0; i < n; i++) {
-      const track = rollBlock();
-      const t = TRACKS.find((x) => x.id === track)!;
-      const spot = safeDropSpot(r, W / 2 + (i - (n - 1) / 2) * 46, H / 2);
-      pickups.current.push({
-        x: spot.x,
-        y: spot.y,
-        kind: "block",
-        track,
-        color: t.color,
-      });
-    }
+
+    /* Coloca o portal ANTES de sortear os pontos de drop para nenhum bloco cair sobre ele */
     if (r.type === "BOSS") {
       r.tiles[Math.floor(ROOM_H / 2)]![Math.floor(ROOM_W / 2)] = T.PORTAL;
+      portalReadyAt.current = performance.now() + 1200;
+    }
+
+    const canDrop =
+      dropReward && (r.type === "NORMAL" || r.type === "REWARD" || r.type === "BOSS");
+    if (canDrop) {
+      const n = r.type === "BOSS" ? 3 : 1;
+      for (let i = 0; i < n; i++) {
+        const track = rollBlock();
+        const t = TRACKS.find((x) => x.id === track)!;
+        const baseY = r.type === "BOSS" ? H / 2 + TILE * 2 : H / 2;
+        const spot = safeDropSpot(r, W / 2 + (i - (n - 1) / 2) * 56, baseY);
+        pickups.current.push({
+          x: spot.x,
+          y: spot.y,
+          kind: "block",
+          track,
+          color: t.color,
+        });
+      }
     }
     setRoomState("CLEARED");
     bump();
@@ -630,7 +649,8 @@ export function NeonDungeon() {
           r.doors.forEach((d) => (d.locked = true));
           setRoomState("COMBAT");
         } else {
-          clearRoom(r);
+          /* Salas pacificas (SHOP, FORGE, SPAWN) nao dropam bloco de recompensa */
+          clearRoom(r, false);
         }
       } else {
         setRoomState(r.state);
@@ -648,6 +668,8 @@ export function NeonDungeon() {
     setRoomId(f.startId);
     roomIdRef.current = f.startId;
     setRoomState("CLEARED");
+    bpmModRef.current = 0;
+    setBpmMod(0);
     player.current = { x: W / 2, y: H / 2 };
     shots.current = [];
     blasts.current = [];
@@ -668,6 +690,8 @@ export function NeonDungeon() {
     setCoins(0);
     setKills(0);
     setBpm(120);
+    bpmModRef.current = 0;
+    setBpmMod(0);
     setMaxHp(START_HP);
     setHp(START_HP);
     setDead(false);
@@ -675,6 +699,7 @@ export function NeonDungeon() {
     glitch.current = 0;
     setPaused(false);
     setEditorOpen(false);
+    setMapOpen(false);
     goToFloor(1);
   }, [goToFloor]);
 
@@ -1028,17 +1053,44 @@ export function NeonDungeon() {
     }
   }, []);
 
+  /* ---- desbloqueia Web Audio no primeiro toque/clique/tecla ---- */
+  useEffect(() => {
+    const unlock = () => {
+      const ac = getAudio();
+      if (ac.state === "suspended") void ac.resume();
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("touchstart", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("touchstart", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
   /* ---- audio clock ---- */
   useEffect(() => {
-    if (!running || paused || dead || transition) return;
+    if (!running || paused || mapOpen || dead || transition) return;
     const ac = getAudio();
-    const stepDur = 60 / (bpm + bpmMod) / 4 / settings.gameSpeed;
-    let next = ac.currentTime + 0.1;
+    const effectiveBpm = Math.max(40, bpm + bpmMod);
+    const stepDur = 60 / effectiveBpm / 4 / settings.gameSpeed;
+    let next = ac.currentTime + 0.06;
     let step = 0;
     let raf = 0;
     const timers: number[] = [];
 
     const tick = () => {
+      /* Se o navegador ainda bloqueou autoplay, aguarda o primeiro gesto sem travar no passo 0 */
+      if (ac.state !== "running") {
+        next = ac.currentTime + 0.05;
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      /* Se a aba voltou do background, ressincroniza para nao disparar rajada acumulada */
+      if (next < ac.currentTime - 0.5) {
+        next = ac.currentTime + 0.05;
+      }
       while (next < ac.currentTime + 0.12) {
         const s = step % STEPS;
         const when = next;
@@ -1071,7 +1123,7 @@ export function NeonDungeon() {
       timers.forEach(clearTimeout);
       setCurrentStep(-1);
     };
-  }, [running, fire, handleStep, bpm, bpmMod, paused, dead, transition, settings.gameSpeed]);
+  }, [running, fire, handleStep, bpm, bpmMod, paused, mapOpen, dead, transition, settings.gameSpeed]);
 
   /* ---- simulation + render ---- */
   useEffect(() => {
@@ -1179,8 +1231,8 @@ export function NeonDungeon() {
           }
         } else spikeT.current = 0;
 
-        /* portal */
-        if (under === T.PORTAL) {
+        /* portal (com breve protecao apos derrota do boss para nao teleportar antes dos drops) */
+        if (under === T.PORTAL && performance.now() >= portalReadyAt.current) {
           goToFloor(floorRef.current.level + 1);
           raf = requestAnimationFrame(loop);
           return;
@@ -2490,7 +2542,7 @@ export function NeonDungeon() {
         <Sequencer
           pattern={pattern}
           currentStep={currentStep}
-          bpm={bpm}
+          bpm={Math.max(40, bpm + bpmMod)}
           compact={landscapeTouch}
         />
 
@@ -2534,7 +2586,7 @@ export function NeonDungeon() {
             maxHp={maxHp}
             coins={coins}
             kills={kills}
-            bpm={bpm}
+            bpm={Math.max(40, bpm + bpmMod)}
             notesCount={countNotes(pattern)}
             revealMap={!!cheats.CM2}
             infiniteCoins={!!cheats.CM7}
@@ -2562,7 +2614,7 @@ export function NeonDungeon() {
             inventory={inventory}
             rareInventory={rareInventory}
             varInventory={varInventory}
-            bpm={bpm}
+            bpm={Math.max(40, bpm + bpmMod)}
             currentStep={currentStep}
             infiniteBlocks={!!cheats.CM1}
             onPlace={placeBlock}
