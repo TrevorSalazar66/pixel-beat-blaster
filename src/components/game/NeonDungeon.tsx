@@ -212,6 +212,8 @@ export function NeonDungeon() {
   const [currentStep, setCurrentStep] = useState(-1);
   const [running, setRunning] = useState(true);
   const [bpmMod, setBpmMod] = useState(0);
+  const [reverseBeat, setReverseBeat] = useState(false);
+  const [mutedBeat, setMutedBeat] = useState(false);
   const [paused, setPaused] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [inventory, setInventory] = useState<Record<TrackId, number>>(emptyInv);
@@ -387,6 +389,12 @@ export function NeonDungeon() {
   const pulse = useRef(0);
   const invuln = useRef(0);
   const portalReadyAt = useRef(0);
+  const chillT = useRef(0);
+  const acidT = useRef(0);
+  const acidTick = useRef(0);
+  const boostT = useRef(0);
+  const reverseRef = useRef(false);
+  const mutedRef = useRef(false);
   const spikeT = useRef(0);
   const glitch = useRef(0);
   const forgeNear = useRef(false);
@@ -677,6 +685,14 @@ export function NeonDungeon() {
     setRoomState("CLEARED");
     bpmModRef.current = 0;
     setBpmMod(0);
+    chillT.current = 0;
+    acidT.current = 0;
+    acidTick.current = 0;
+    boostT.current = 0;
+    reverseRef.current = false;
+    setReverseBeat(false);
+    mutedRef.current = false;
+    setMutedBeat(false);
     player.current = { x: W / 2, y: H / 2 };
     shots.current = [];
     blasts.current = [];
@@ -761,7 +777,7 @@ export function NeonDungeon() {
   /* ---- sequencer actions: cada bloco dispara seu efeito a partir do personagem ---- */
   const fire = useCallback((trackIndex: number, rare: boolean, variant: Variant = 0) => {
     const track = TRACKS[trackIndex];
-    if (!track || frozenRef.current) return;
+    if (!track || frozenRef.current || mutedRef.current) return;
     const cx = player.current.x;
     const cy = player.current.y;
     const a = aimAngle.current;
@@ -899,6 +915,7 @@ export function NeonDungeon() {
           dmg: 1,
           speed: 150,
           maxT: 0.55,
+          stun: 1.5,
         });
         return;
       }
@@ -1101,28 +1118,32 @@ export function NeonDungeon() {
         next = ac.currentTime + 0.05;
       }
       while (next < ac.currentTime + 0.12) {
-        const s = step % STEPS;
+        const s = ((step % STEPS) + STEPS) % STEPS;
         const when = next;
-        patternRef.current.forEach((row, t) => {
-          const track = TRACKS[t];
-          const cellA = row[s];
-          if (cellA && track) playTrack(track.id, when, cellA.variant);
-        });
+        if (!mutedRef.current) {
+          patternRef.current.forEach((row, t) => {
+            const track = TRACKS[t];
+            const cellA = row[s];
+            if (cellA && track) playTrack(track.id, when, cellA.variant);
+          });
+        }
         timers.push(
           window.setTimeout(
             () => {
               setCurrentStep(s);
               handleStep();
-              patternRef.current.forEach((row, t) => {
-                const cell = row[s];
-                if (cell) fire(t, cell.rare, cell.variant);
-              });
+              if (!mutedRef.current) {
+                patternRef.current.forEach((row, t) => {
+                  const cell = row[s];
+                  if (cell) fire(t, cell.rare, cell.variant);
+                });
+              }
             },
             Math.max(0, (when - ac.currentTime) * 1000),
           ),
         );
         next += stepDur;
-        step++;
+        step = (step + (reverseRef.current ? -1 : 1) + STEPS) % STEPS;
       }
       raf = requestAnimationFrame(tick);
     };
@@ -1206,9 +1227,10 @@ export function NeonDungeon() {
         const boost = Math.min(3.4, len);
         dx = (dx / len) * boost;
         dy = (dy / len) * boost;
+        const moveMul = (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1);
         const half = SIZE / 2 - 3;
-        const nx = player.current.x + dx * SPEED * dt;
-        const ny = player.current.y + dy * SPEED * dt;
+        const nx = player.current.x + dx * SPEED * moveMul * dt;
+        const ny = player.current.y + dy * SPEED * moveMul * dt;
         if (
           !solidFor(r, nx + Math.sign(dx) * half, player.current.y + half * 0.6) &&
           !solidFor(r, nx + Math.sign(dx) * half, player.current.y - half * 0.6)
@@ -1232,13 +1254,51 @@ export function NeonDungeon() {
           setBpmMod(targetMod);
         }
 
+        /* Chao Reverso: inverte o sentido do beat enquanto estiver em cima */
+        const wantRev = under === T.REVERSE;
+        if (wantRev !== reverseRef.current) {
+          reverseRef.current = wantRev;
+          setReverseBeat(wantRev);
+        }
+
+        /* Chao de Estatica (Mute): silencia disparos do Mix enquanto estiver em cima */
+        const wantMute = under === T.MUTE;
+        if (wantMute !== mutedRef.current) {
+          mutedRef.current = wantMute;
+          setMutedBeat(wantMute);
+        }
+
+        /* Espinhos: dano rapido (0.2s ao pisar, depois a cada 0.8s) */
         if (under === T.SPIKE) {
           spikeT.current += dt;
-          if (spikeT.current >= 1.5) {
-            spikeT.current = 0;
+          if (spikeT.current >= 0.2) {
+            spikeT.current = -0.6;
             damagePlayer(1);
           }
-        } else spikeT.current = 0;
+        } else {
+          spikeT.current = 0;
+        }
+
+        /* Chao Congelado: slow (-45%) por 5s mesmo apos sair do tile */
+        if (under === T.ICE) chillT.current = 5;
+        else chillT.current = Math.max(0, chillT.current - dt);
+
+        /* Chao de Impulso: velocidade (+45%) por 3s mesmo apos sair do tile */
+        if (under === T.BOOST) boostT.current = 3;
+        else boostT.current = Math.max(0, boostT.current - dt);
+
+        /* Chao Acido: corrosao por 4s (1 de dano a cada 1.2s) */
+        if (under === T.ACID) acidT.current = 4;
+        if (acidT.current > 0) {
+          acidT.current = Math.max(0, acidT.current - dt);
+          acidTick.current += dt;
+          if (acidTick.current >= 1.2) {
+            acidTick.current = 0;
+            damagePlayer(1);
+          }
+        } else {
+          acidTick.current = 0;
+        }
 
         /* portal (com breve protecao apos derrota do boss para nao teleportar antes dos drops) */
         if (under === T.PORTAL && performance.now() >= portalReadyAt.current) {
@@ -1354,8 +1414,38 @@ export function NeonDungeon() {
             e.stun -= dt;
             continue;
           }
-          const spd = e.behavior === "SIREN_SPEED_AURA" ? 1 : auraMul;
           const flying = e.behavior === "FLY_IGNORES_CHASMS" || e.behavior === "FLY_TELEPORT_BLINK";
+          if (!flying) {
+            const eTile = tileAt(cur, e.x, e.y);
+            if (eTile === T.ICE) e.chillT = 5;
+            if (eTile === T.BOOST) e.boostT = 3;
+            if (eTile === T.ACID) e.acidT = 4;
+            if (eTile === T.SPIKE) {
+              e.spikeT += dt;
+              if (e.spikeT >= 0.8) {
+                e.spikeT = 0;
+                e.hp -= 1;
+                e.hitFlash = 0.12;
+              }
+            } else {
+              e.spikeT = 0;
+            }
+          }
+          if ((e.chillT ?? 0) > 0) e.chillT = Math.max(0, (e.chillT ?? 0) - dt);
+          if ((e.boostT ?? 0) > 0) e.boostT = Math.max(0, (e.boostT ?? 0) - dt);
+          if ((e.acidT ?? 0) > 0) {
+            e.acidT = Math.max(0, (e.acidT ?? 0) - dt);
+            e.acidTick = (e.acidTick ?? 0) + dt;
+            if (e.acidTick >= 1.0) {
+              e.acidTick = 0;
+              e.hp -= 2;
+              e.hitFlash = 0.12;
+            }
+          } else {
+            e.acidTick = 0;
+          }
+          const eStatusMul = ((e.chillT ?? 0) > 0 ? 0.55 : 1) * ((e.boostT ?? 0) > 0 ? 1.45 : 1);
+          const spd = (e.behavior === "SIREN_SPEED_AURA" ? 1 : auraMul) * eStatusMul;
           const ex = player.current.x - e.x;
           const ey = player.current.y - e.y;
           const dist = Math.hypot(ex, ey) || 1;
@@ -2106,8 +2196,48 @@ export function NeonDungeon() {
             ctx.fillStyle = "#7aa2ff";
             ctx.fillRect(px + 6, py + TILE - 9, (TILE - 12) * hpLeft, 3);
             ctx.restore();
-          } else if (id === T.BPM_UP || id === T.BPM_DOWN || id === T.AMPLIFIER) {
-            const col = id === T.BPM_UP ? "#ff2e5b" : id === T.BPM_DOWN ? "#2ec8ff" : "#b14dff";
+          } else if (
+            id === T.BPM_UP ||
+            id === T.BPM_DOWN ||
+            id === T.AMPLIFIER ||
+            id === T.ICE ||
+            id === T.ACID ||
+            id === T.MUTE ||
+            id === T.BOOST ||
+            id === T.REVERSE
+          ) {
+            const col =
+              id === T.BPM_UP
+                ? "#ff2e5b"
+                : id === T.BPM_DOWN
+                  ? "#2ec8ff"
+                  : id === T.AMPLIFIER
+                    ? "#b14dff"
+                    : id === T.ICE
+                      ? "#66e0ff"
+                      : id === T.ACID
+                        ? "#3dff9e"
+                        : id === T.MUTE
+                          ? "#94a3b8"
+                          : id === T.BOOST
+                            ? "#ffe23d"
+                            : "#ff3df0";
+            const sym =
+              id === T.BPM_UP
+                ? "+"
+                : id === T.BPM_DOWN
+                  ? "-"
+                  : id === T.AMPLIFIER
+                    ? "x2"
+                    : id === T.ICE
+                      ? "❄"
+                      : id === T.ACID
+                        ? "☣"
+                        : id === T.MUTE
+                          ? "✕"
+                          : id === T.BOOST
+                            ? "»"
+                            : "◄";
             ctx.save();
             ctx.globalAlpha = 0.35 + Math.sin(now / 260) * 0.15;
             ctx.strokeStyle = col;
@@ -2115,15 +2245,11 @@ export function NeonDungeon() {
             ctx.shadowColor = col;
             ctx.lineWidth = 2;
             ctx.strokeRect(px + 4.5, py + 4.5, TILE - 9, TILE - 9);
-            ctx.globalAlpha = 0.85;
+            ctx.globalAlpha = 0.88;
             ctx.fillStyle = col;
-            ctx.font = "8px 'Press Start 2P', monospace";
+            ctx.font = "9px 'Press Start 2P', monospace";
             ctx.textAlign = "center";
-            ctx.fillText(
-              id === T.BPM_UP ? "+" : id === T.BPM_DOWN ? "-" : "x2",
-              px + TILE / 2,
-              py + TILE / 2 + 4,
-            );
+            ctx.fillText(sym, px + TILE / 2, py + TILE / 2 + 4);
             ctx.restore();
           } else if (id === T.DOOR) {
             const locked = cur.doors.some((d) => d.locked);
@@ -2388,6 +2514,21 @@ export function NeonDungeon() {
       );
       ctx.restore();
 
+      if (chillT.current > 0 || boostT.current > 0 || acidT.current > 0) {
+        const ringColor =
+          acidT.current > 0 ? "#3dff9e" : chillT.current > 0 ? "#66e0ff" : "#ffe23d";
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = ringColor;
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(player.current.x, player.current.y, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (shield.current > 0) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, shield.current * 2);
@@ -2564,6 +2705,8 @@ export function NeonDungeon() {
           currentStep={currentStep}
           bpm={Math.max(40, bpm + bpmMod)}
           compact={landscapeTouch}
+          reversed={reverseBeat}
+          muted={mutedBeat}
         />
 
         {askDevice && touchMode === null && (

@@ -287,4 +287,11 @@ export type Enemy = {
   bspeed?: number;
   /** quantas vezes este corpo ja se dividiu */
   splits?: number;
+  /** tempo restante congelado (Chao Congelado: slow por 5s) */
+  chillT?: number;
+  /** tempo restante sob acido (Chao Acido) */
+  acidT?: number;
+  acidTick?: number;
+  /** tempo restante acelerado (Chao de Impulso) */
+  boostT?: number;
 };

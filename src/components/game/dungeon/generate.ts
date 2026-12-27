@@ -135,19 +135,30 @@ function decorate(tiles: number[][], type: RoomType) {
   }
 }
 
-/** Plataformas de BPM e piso amplificador, em manchas 2x2. */
+/** Plataformas de BPM, pisos de efeito e armadilhas ambientais em manchas 2x2. */
 function paintRhythmFloors(tiles: number[][], type: RoomType) {
   if (type === "SHOP" || type === "SPAWN" || type === "FORGE") return;
-  const patches: number[] = [];
-  if (Math.random() < 0.5) patches.push(T.BPM_UP);
-  if (Math.random() < 0.4) patches.push(T.BPM_DOWN);
-  if (Math.random() < 0.35) patches.push(T.AMPLIFIER);
+  const pool: number[] = [
+    T.BPM_UP,
+    T.BPM_DOWN,
+    T.AMPLIFIER,
+    T.ICE,
+    T.ACID,
+    T.MUTE,
+    T.BOOST,
+    T.REVERSE,
+  ];
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  const count = type === "BOSS" ? 2 : 2 + (Math.random() < 0.55 ? 1 : 0);
+  const patches = shuffled.slice(0, count);
+
   for (const id of patches) {
     const bx = 1 + Math.floor(Math.random() * (ROOM_W - 3));
     const by = 1 + Math.floor(Math.random() * (ROOM_H - 3));
     for (let y = by; y <= by + 1; y++)
       for (let x = bx; x <= bx + 1; x++) {
         if (x < 1 || y < 1 || x > ROOM_W - 2 || y > ROOM_H - 2) continue;
+        if (protectedCell(x, y)) continue;
         if (tiles[y]![x] === T.FLOOR) tiles[y]![x] = id;
       }
   }

@@ -14,6 +14,11 @@ export const T = {
   BPM_UP: 8,
   BPM_DOWN: 9,
   AMPLIFIER: 10,
+  ICE: 11,
+  ACID: 12,
+  MUTE: 13,
+  BOOST: 14,
+  REVERSE: 15,
 } as const;
 
 export type TileId = (typeof T)[keyof typeof T];
@@ -57,6 +62,41 @@ export const TILE_PROPS: Record<number, TileProps> = {
     solid: false,
     blocksShots: false,
     color: "#241a2e",
+  },
+  [T.ICE]: {
+    id: T.ICE,
+    name: "Chão Congelado",
+    solid: false,
+    blocksShots: false,
+    color: "#0c2233",
+  },
+  [T.ACID]: {
+    id: T.ACID,
+    name: "Chão Ácido",
+    solid: false,
+    blocksShots: false,
+    color: "#102616",
+  },
+  [T.MUTE]: {
+    id: T.MUTE,
+    name: "Chão de Estática",
+    solid: false,
+    blocksShots: false,
+    color: "#1c1a26",
+  },
+  [T.BOOST]: {
+    id: T.BOOST,
+    name: "Chão de Impulso",
+    solid: false,
+    blocksShots: false,
+    color: "#292310",
+  },
+  [T.REVERSE]: {
+    id: T.REVERSE,
+    name: "Chão Reverso",
+    solid: false,
+    blocksShots: false,
+    color: "#26122c",
   },
 };
 
