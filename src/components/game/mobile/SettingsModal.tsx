@@ -46,8 +46,8 @@ export function SettingsModal({
   const applyCode = () => triggerCode(codeInput);
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/92 p-4">
-      <div className="w-full max-w-sm rounded-lg border border-neon-purple/60 bg-panel p-4">
+    <div className="safe-mobile-shell absolute inset-0 z-50 flex items-center justify-center bg-background/92 p-3 sm:p-4">
+      <div className="flex max-h-[92dvh] w-full max-w-sm flex-col overflow-y-auto rounded-lg border border-neon-purple/60 bg-panel p-4">
         <div className="mb-4 flex gap-2">
           {(["game", "ui", "codes"] as const).map((t) => (
             <button

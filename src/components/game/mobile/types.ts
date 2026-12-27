@@ -52,7 +52,7 @@ export const createTouchInput = (): TouchInput => ({
 });
 
 export const GAME_SETTINGS_KEY = "neon_game_settings";
-export const HUD_LAYOUT_KEY = "custom_hud_layout";
+export const HUD_LAYOUT_KEY = "custom_hud_layout_v2";
 
 export type GameSettings = Pick<MobileControlConfig, "brightness" | "volume" | "gameSpeed">;
 
@@ -60,18 +60,18 @@ export const DEFAULT_SETTINGS: GameSettings = { brightness: 1, volume: 0.28, gam
 
 export const DEFAULT_LAYOUT: Record<Orientation, Record<HUDElementId, AnchoredPos>> = {
   PORTRAIT: {
-    stats: { anchor: "TOP_LEFT", dx: 2, dy: 2 },
-    minimap: { anchor: "TOP_RIGHT", dx: -2, dy: 2 },
-    btnMix: { anchor: "TOP_CENTER", dx: -13, dy: 1 },
-    btnInventory: { anchor: "TOP_CENTER", dx: 0, dy: 1 },
-    btnConfig: { anchor: "TOP_CENTER", dx: 13, dy: 1 },
+    stats: { anchor: "TOP_LEFT", dx: 3, dy: 2 },
+    minimap: { anchor: "TOP_RIGHT", dx: -3, dy: 2 },
+    btnMix: { anchor: "TOP_LEFT", dx: 3, dy: 11 },
+    btnInventory: { anchor: "TOP_CENTER", dx: 0, dy: 11 },
+    btnConfig: { anchor: "TOP_RIGHT", dx: -3, dy: 11 },
   },
   LANDSCAPE: {
-    stats: { anchor: "TOP_LEFT", dx: 2, dy: 3 },
-    minimap: { anchor: "TOP_RIGHT", dx: -2, dy: 3 },
-    btnMix: { anchor: "TOP_CENTER", dx: -11, dy: 2 },
+    stats: { anchor: "TOP_LEFT", dx: 1.5, dy: 2 },
+    minimap: { anchor: "TOP_RIGHT", dx: -1.5, dy: 2 },
+    btnMix: { anchor: "TOP_CENTER", dx: -10, dy: 2 },
     btnInventory: { anchor: "TOP_CENTER", dx: 0, dy: 2 },
-    btnConfig: { anchor: "TOP_CENTER", dx: 11, dy: 2 },
+    btnConfig: { anchor: "TOP_CENTER", dx: 10, dy: 2 },
   },
 };
 

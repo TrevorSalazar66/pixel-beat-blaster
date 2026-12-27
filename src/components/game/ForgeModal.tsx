@@ -29,7 +29,7 @@ export function ForgeModal({
   const pct = Math.round(FORGE_VARIANT_CHANCE * 100);
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col gap-3 overflow-auto bg-background/97 p-4 backdrop-blur-sm">
+    <div className="safe-mobile-shell absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-background/97 p-3 backdrop-blur-sm sm:p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-pixel text-xs uppercase text-neon-yellow drop-shadow-[0_0_12px_rgba(255,226,61,0.6)]">
           ⚒ Forja de Blocos

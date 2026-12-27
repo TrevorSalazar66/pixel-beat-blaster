@@ -4,27 +4,41 @@ type Props = {
   pattern: Pattern;
   currentStep: number;
   bpm: number;
+  compact?: boolean;
 };
 
 /** Compact real-time quick-view of the 16-step loop with a sliding playhead. */
-export function Sequencer({ pattern, currentStep, bpm }: Props) {
+export function Sequencer({ pattern, currentStep, bpm, compact = false }: Props) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end gap-3 bg-gradient-to-t from-background/95 to-transparent px-3 pb-2 pt-6">
-      <div className="font-pixel text-[7px] uppercase leading-relaxed text-neon-cyan">
+    <div
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end gap-2 bg-gradient-to-t from-background/95 to-transparent ${
+        compact ? "px-2.5 pb-1 pt-2" : "gap-3 px-3 pb-2 pt-5"
+      }`}
+    >
+      <div
+        className={`shrink-0 font-pixel uppercase leading-tight text-neon-cyan ${
+          compact ? "text-[6px]" : "text-[7px] leading-relaxed"
+        }`}
+      >
         RACK
         <div className="text-muted-foreground">{bpm} BPM</div>
       </div>
       <div className="relative flex-1">
-        <div className="flex flex-col gap-[3px]">
+        <div className={`flex flex-col ${compact ? "gap-[2px]" : "gap-[3px]"}`}>
           {TRACKS.map((track, t) => (
-            <div key={track.id} className="grid grid-cols-16 gap-[3px]">
+            <div
+              key={track.id}
+              className={`grid grid-cols-16 ${compact ? "gap-[2px]" : "gap-[3px]"}`}
+            >
               {Array.from({ length: STEPS }).map((_, s) => {
                 const cell = pattern[t]?.[s] ?? null;
                 const active = currentStep === s;
                 return (
                   <div
                     key={s}
-                    className="flex h-2 items-center justify-center overflow-hidden rounded-[1px] border font-pixel text-[5px] leading-none text-background"
+                    className={`flex items-center justify-center overflow-hidden rounded-[1px] border font-pixel text-[5px] leading-none text-background ${
+                      compact ? "h-1.5" : "h-2"
+                    }`}
                     style={{
                       borderColor: `${track.color}44`,
                       background: cell

@@ -2357,12 +2357,14 @@ export function NeonDungeon() {
   }
 
   const touch = touchMode === true;
+  const portraitTouch = touch && orientation === "PORTRAIT";
+  const landscapeTouch = touch && orientation === "LANDSCAPE";
 
   return (
     <div
       className={
         touch
-          ? "fixed inset-0 z-10 flex flex-col bg-background"
+          ? "safe-mobile-shell fixed inset-0 z-10 flex h-[100dvh] w-[100dvw] touch-none select-none flex-col overflow-hidden bg-background"
           : "flex w-full max-w-5xl flex-col gap-3"
       }
     >
@@ -2405,7 +2407,11 @@ export function NeonDungeon() {
 
       <div
         className={`relative overflow-hidden ${
-          touch ? "flex-1" : "rounded-lg border border-neon-magenta/40 shadow-neon-magenta"
+          touch
+            ? portraitTouch
+              ? "flex flex-1 flex-col items-center justify-start pt-[20dvh]"
+              : "flex flex-1 items-center justify-center"
+            : "rounded-lg border border-neon-magenta/40 shadow-neon-magenta"
         }`}
         style={{ filter: `brightness(${settings.brightness})` }}
       >
@@ -2416,7 +2422,9 @@ export function NeonDungeon() {
           onMouseMove={onMouseMove}
           className={
             touch
-              ? "block h-full w-full object-contain [image-rendering:pixelated]"
+              ? portraitTouch
+                ? "block aspect-video w-full max-h-[46dvh] object-contain [image-rendering:pixelated]"
+                : "block h-full w-full object-contain [image-rendering:pixelated]"
               : "block w-full [image-rendering:pixelated]"
           }
         />
@@ -2436,11 +2444,12 @@ export function NeonDungeon() {
               roomId={roomId}
               orientation={orientation}
               editing={hudEditing}
+              paused={paused}
               layout={hudLayout}
               revealMap={!!cheats.CM2}
               infiniteCoins={!!cheats.CM7}
               onMix={() => setEditorOpen(true)}
-              onInventory={() => setEditorOpen(true)}
+              onPause={() => setPaused((p) => !p)}
               onConfig={() => setSettingsOpen(true)}
             />
             {hudEditing && (
@@ -2466,7 +2475,12 @@ export function NeonDungeon() {
             infiniteCoins={!!cheats.CM7}
           />
         )}
-        <Sequencer pattern={pattern} currentStep={currentStep} bpm={bpm} />
+        <Sequencer
+          pattern={pattern}
+          currentStep={currentStep}
+          bpm={bpm}
+          compact={landscapeTouch}
+        />
 
         {askDevice && touchMode === null && (
           <DeviceModal

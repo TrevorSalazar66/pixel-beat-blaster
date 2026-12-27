@@ -25,7 +25,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background p-6">
+    <main className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-background p-2 sm:gap-6 sm:p-6">
       <NeonDungeon />
     </main>
   );

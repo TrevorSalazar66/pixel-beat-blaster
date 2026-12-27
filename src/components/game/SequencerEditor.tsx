@@ -62,7 +62,7 @@ export function SequencerEditor({
   };
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col gap-3 overflow-auto bg-background/97 p-4 backdrop-blur-sm">
+    <div className="safe-mobile-shell absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-background/97 p-3 backdrop-blur-sm sm:p-4">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
         <h2 className="truncate font-pixel text-xs uppercase text-neon-magenta drop-shadow-[0_0_12px_rgba(255,61,240,0.6)]">
           Channel Rack
@@ -96,42 +96,44 @@ export function SequencerEditor({
         ))}
       </div>
 
-      <div className="flex flex-col gap-2">
-        {TRACKS.map((track, t) => (
-          <div key={track.id} className="flex items-center gap-2">
-            <div
-              className="w-24 shrink-0 font-pixel text-[8px] uppercase leading-tight"
-              style={{ color: track.color }}
-            >
-              {track.short}
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <div className="flex min-w-[440px] flex-col gap-2">
+          {TRACKS.map((track, t) => (
+            <div key={track.id} className="flex items-center gap-2">
+              <div
+                className="w-14 shrink-0 font-pixel text-[7px] uppercase leading-tight sm:w-24 sm:text-[8px]"
+                style={{ color: track.color }}
+              >
+                {track.short}
+              </div>
+              <div className="grid min-w-0 flex-1 grid-cols-16 gap-1">
+                {Array.from({ length: STEPS }).map((_, s) => {
+                  const cell = pattern[t]?.[s] ?? null;
+                  const isTarget = sel?.track === track.id;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-label={`${track.short} passo ${s + 1}`}
+                      onClick={() => clickSlot(t, s)}
+                      className="flex h-9 items-center justify-center rounded-xs border font-pixel text-[7px] transition-all sm:h-8"
+                      style={{
+                        borderColor:
+                          currentStep === s ? "#ffffff" : isTarget ? track.color : `${track.color}55`,
+                        background: cell ? (cell.rare ? "#ffffff" : track.color) : "transparent",
+                        boxShadow: cell ? `0 0 12px ${track.color}` : "none",
+                        opacity: cell ? 1 : isTarget ? 0.6 : 0.3,
+                        color: "#0d0f18",
+                      }}
+                    >
+                      {cell ? VARIANT_TAG[cell.variant] : ""}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid min-w-0 flex-1 grid-cols-16 gap-1">
-              {Array.from({ length: STEPS }).map((_, s) => {
-                const cell = pattern[t]?.[s] ?? null;
-                const isTarget = sel?.track === track.id;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    aria-label={`${track.short} passo ${s + 1}`}
-                    onClick={() => clickSlot(t, s)}
-                    className="flex h-8 items-center justify-center rounded-xs border font-pixel text-[7px] transition-all"
-                    style={{
-                      borderColor:
-                        currentStep === s ? "#ffffff" : isTarget ? track.color : `${track.color}55`,
-                      background: cell ? (cell.rare ? "#ffffff" : track.color) : "transparent",
-                      boxShadow: cell ? `0 0 12px ${track.color}` : "none",
-                      opacity: cell ? 1 : isTarget ? 0.6 : 0.3,
-                      color: "#0d0f18",
-                    }}
-                  >
-                    {cell ? VARIANT_TAG[cell.variant] : ""}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       <div className="rounded-lg border border-neon-purple/40 bg-panel p-3">
