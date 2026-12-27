@@ -133,6 +133,9 @@ function drawShape(
     case "triangle":
       polyPath(ctx, x, y, r * 1.15, 3, rot);
       break;
+    case "hexagon":
+      polyPath(ctx, x, y, r * 1.08, 6, rot);
+      break;
     case "pentagon":
       polyPath(ctx, x, y, r * 1.1, 5, rot);
       break;
@@ -1609,6 +1612,25 @@ export function NeonDungeon() {
           }
           clampToRoom(e);
 
+          /* Atualiza orientacao de triangulos perseguidores e rastro neon */
+          const eDef = getDef(e.defId);
+          if (
+            eDef.shape === "triangle" &&
+            e.behavior !== "BOSS_TRI_SPIRAL" &&
+            e.behavior !== "SEMI_BOSS_PRISM"
+          ) {
+            e.ang = Math.atan2(ey, ex);
+          }
+          if (eDef.trail) {
+            const pts = e.trailPts ?? [];
+            const lastPt = pts[pts.length - 1];
+            if (!lastPt || Math.hypot(e.x - lastPt.x, e.y - lastPt.y) >= 7) {
+              pts.push({ x: e.x, y: e.y, rot: e.ang ?? 0 });
+              if (pts.length > 6) pts.shift();
+              e.trailPts = pts;
+            }
+          }
+
           /* ---------- boss redondo: ricochete acelerando + divisao ---------- */
           if (e.behavior === "BOSS_BOUNCE_SPLIT") {
             e.bspeed = Math.min(620, (e.bspeed ?? 150) + dt * 26);
@@ -2781,9 +2803,10 @@ export function NeonDungeon() {
         ctx.restore();
       }
 
-      /* enemies */
+      /* enemies (Codex Visual: forma externa + forma interna + rastro neon) */
       for (const e of cur.enemies) {
-        const shape = getDef(e.defId).shape ?? "square";
+        const def = getDef(e.defId);
+        const shape = def.shape ?? "square";
         const rot = e.ang ?? 0;
         ctx.save();
         if (e.spawnT > 0) {
@@ -2797,11 +2820,55 @@ export function NeonDungeon() {
           ctx.restore();
           continue;
         }
+
+        /* Rastro neon estilizado para inimigos rapidos / ricochete */
+        if (def.trail && e.trailPts && e.trailPts.length > 0) {
+          for (let i = 0; i < e.trailPts.length; i++) {
+            const pt = e.trailPts[i]!;
+            const frac = (i + 1) / (e.trailPts.length + 1);
+            ctx.save();
+            ctx.globalAlpha = frac * 0.28;
+            ctx.strokeStyle = e.color;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = e.color;
+            ctx.lineWidth = 1.5;
+            drawShape(ctx, shape, pt.x, pt.y, (e.size / 2) * (0.65 + frac * 0.3), pt.rot, "stroke");
+            ctx.restore();
+          }
+        }
+
         ctx.shadowBlur = 16;
         ctx.shadowColor = e.color;
         ctx.fillStyle = e.hitFlash > 0 ? "#ffffff" : e.color;
         ctx.globalAlpha = e.stun > 0 ? 0.55 : 1;
         drawShape(ctx, shape, e.x, e.y, e.size / 2, rot, "fill");
+
+        /* Forma interna combinada do Codex Visual (ex: Sniper = Hexagono + Triangulo) */
+        if (def.innerShape) {
+          ctx.save();
+          ctx.shadowBlur = 6;
+          ctx.fillStyle = "#0d0f18";
+          drawShape(ctx, def.innerShape, e.x, e.y, e.size * 0.27, -rot * 0.6, "fill");
+          ctx.strokeStyle = e.hitFlash > 0 ? "#ffffff" : "#ffffffcc";
+          ctx.lineWidth = 1.6;
+          drawShape(ctx, def.innerShape, e.x, e.y, e.size * 0.27, -rot * 0.6, "stroke");
+          if (def.coreShape) {
+            ctx.fillStyle = e.color;
+            drawShape(ctx, def.coreShape, e.x, e.y, e.size * 0.13, rot * 1.2, "fill");
+          }
+          ctx.restore();
+        }
+
+        /* Indicador visual de Marca (Snare C / C+) */
+        if ((e.markT ?? 0) > 0) {
+          ctx.save();
+          ctx.strokeStyle = "#8ad8ff";
+          ctx.shadowBlur = 10;
+          ctx.shadowColor = "#8ad8ff";
+          ctx.lineWidth = 1.8;
+          drawShape(ctx, "diamond", e.x, e.y, e.size / 2 + 5, now / 300, "stroke");
+          ctx.restore();
+        }
         if (e.behavior === "SIREN_SPEED_AURA") {
           ctx.globalAlpha = 0.3;
           ctx.strokeStyle = e.color;

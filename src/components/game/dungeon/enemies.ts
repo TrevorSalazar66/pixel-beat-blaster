@@ -23,8 +23,8 @@ export type Behavior =
   | "SEMI_BOSS_PRISM"
   | "SEMI_BOSS_CORE";
 
-/** Forma desenhada do inimigo. */
-export type EnemyShape = "square" | "circle" | "triangle" | "pentagon";
+/** Forma desenhada do inimigo (Codex Visual). */
+export type EnemyShape = "square" | "circle" | "triangle" | "hexagon" | "pentagon";
 
 export type EnemyDef = {
   id: string;
@@ -37,7 +37,14 @@ export type EnemyDef = {
   color: string;
   /** inimigo variante (elite) */
   variant?: boolean;
+  /** forma externa principal do Codex Visual */
   shape?: EnemyShape;
+  /** forma interna combinada (ex: hexagono + triangulo no sniper) */
+  innerShape?: EnemyShape;
+  /** nucleo extra (usado no Big Boss) */
+  coreShape?: EnemyShape;
+  /** rastro neon estilizado para perseguidores rapidos / ricochete */
+  trail?: boolean;
 };
 
 export const ENEMY_DEFS: EnemyDef[] = [
@@ -48,7 +55,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
     damageBase: 1,
     speed: 2.2,
     behavior: "RUSH_PLAYER",
-    color: "#ff0055",
+    color: "#00e5ff",
+    shape: "triangle",
+    trail: true,
   },
   {
     id: "turret_pixel",
@@ -59,6 +68,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "SHOOT_AT_PLAYER_PERIODIC",
     fireRate: 2.0,
     color: "#00ffcc",
+    shape: "hexagon",
   },
   {
     id: "floater_glitch",
@@ -67,7 +77,10 @@ export const ENEMY_DEFS: EnemyDef[] = [
     damageBase: 1,
     speed: 1.8,
     behavior: "FLY_IGNORES_CHASMS",
-    color: "#ffff00",
+    color: "#ffe23d",
+    shape: "triangle",
+    innerShape: "circle",
+    trail: true,
   },
   {
     id: "boss_synth_lord",
@@ -76,7 +89,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
     damageBase: 2,
     speed: 1.25,
     behavior: "BOSS_PATTERN_WAVES_AND_PROJECTILES",
-    color: "#aa00ff",
+    color: "#b14dff",
+    shape: "circle",
+    innerShape: "hexagon",
   },
   {
     id: "boss_bouncer",
@@ -87,6 +102,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "BOSS_BOUNCE_SPLIT",
     color: "#00e5ff",
     shape: "circle",
+    innerShape: "circle",
+    trail: true,
   },
   {
     id: "boss_trigon",
@@ -97,7 +114,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "BOSS_TRI_SPIRAL",
     fireRate: 0.14,
     color: "#ffe23d",
-    shape: "triangle",
+    shape: "hexagon",
+    innerShape: "triangle",
   },
   {
     id: "big_boss_omega",
@@ -108,7 +126,10 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "BIG_BOSS_OMEGA",
     fireRate: 0.9,
     color: "#ff3df0",
-    shape: "pentagon",
+    shape: "circle",
+    innerShape: "hexagon",
+    coreShape: "triangle",
+    trail: true,
   },
   {
     id: "pentagon_ambusher",
@@ -119,7 +140,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "PENTAGON_AMBUSH",
     fireRate: 1.35,
     color: "#c8ff3d",
-    shape: "pentagon",
+    shape: "circle",
+    innerShape: "hexagon",
     variant: true,
   },
   {
@@ -131,7 +153,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "SEMI_BOSS_PRISM",
     fireRate: 1.5,
     color: "#00e5ff",
-    shape: "triangle",
+    shape: "hexagon",
+    innerShape: "circle",
     variant: true,
   },
   {
@@ -142,8 +165,10 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 1.15,
     behavior: "SEMI_BOSS_CORE",
     fireRate: 1.7,
-    color: "#ff6a00",
+    color: "#ffaa00",
     shape: "circle",
+    innerShape: "triangle",
+    trail: true,
     variant: true,
   },
   {
@@ -154,6 +179,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 1.4,
     behavior: "SIREN_SPEED_AURA",
     color: "#ff8ad8",
+    shape: "circle",
+    innerShape: "triangle",
   },
   {
     id: "bass_dropper",
@@ -164,6 +191,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "BASS_DROP_SHOCKWAVE",
     fireRate: 2.6,
     color: "#ff6a00",
+    shape: "square",
+    innerShape: "circle",
   },
   {
     id: "laser_sniper",
@@ -173,6 +202,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 0,
     behavior: "LASER_SNIPER_LOCK",
     color: "#ff2e5b",
+    shape: "hexagon",
+    innerShape: "triangle",
   },
   {
     id: "infected_speaker",
@@ -182,6 +213,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 0,
     behavior: "INFECTED_SPEAKER_SPAWNER",
     color: "#3dff9e",
+    shape: "square",
+    innerShape: "circle",
   },
   /* ---------- variantes (elites) ---------- */
   {
@@ -192,7 +225,10 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 2.0,
     behavior: "DASH_CHARGE",
     fireRate: 2.2,
-    color: "#ff3ad0",
+    color: "#ffe23d",
+    shape: "triangle",
+    innerShape: "triangle",
+    trail: true,
     variant: true,
   },
   {
@@ -203,7 +239,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 0,
     behavior: "SHOOT_SPREAD_BURST",
     fireRate: 2.4,
-    color: "#00e0ff",
+    color: "#00c8ff",
+    shape: "hexagon",
+    innerShape: "hexagon",
     variant: true,
   },
   {
@@ -214,7 +252,10 @@ export const ENEMY_DEFS: EnemyDef[] = [
     speed: 1.6,
     behavior: "FLY_TELEPORT_BLINK",
     fireRate: 2.8,
-    color: "#eaff00",
+    color: "#66f0ff",
+    shape: "triangle",
+    innerShape: "circle",
+    trail: true,
     variant: true,
   },
   {
@@ -226,6 +267,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "SIREN_HEALER",
     fireRate: 3.0,
     color: "#ff5fa8",
+    shape: "circle",
+    innerShape: "square",
     variant: true,
   },
   {
@@ -237,6 +280,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
     behavior: "BASS_QUAKE_DOUBLE",
     fireRate: 3.2,
     color: "#ff9500",
+    shape: "square",
+    innerShape: "circle",
     variant: true,
   },
 ];
@@ -364,4 +409,6 @@ export type Enemy = {
   acidTick?: number;
   /** tempo restante acelerado (Chao de Impulso) */
   boostT?: number;
+  /** historico curto de posicoes para o rastro neon */
+  trailPts?: { x: number; y: number; rot: number }[];
 };
