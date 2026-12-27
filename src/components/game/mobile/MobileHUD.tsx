@@ -7,6 +7,7 @@ import { useHudLayout } from "@/hooks/useHudLayout";
 type Props = {
   hp: number;
   maxHp: number;
+  ghostHp?: number;
   coins: number;
   floor: Floor;
   roomId: string;
@@ -26,6 +27,7 @@ type Props = {
 export function MobileHUD({
   hp,
   maxHp,
+  ghostHp = 0,
   coins,
   floor,
   roomId,
@@ -95,6 +97,17 @@ export function MobileHUD({
                   background: i < hp ? "#ff2e5b" : "transparent",
                   border: "1px solid #ff2e5b88",
                   boxShadow: i < hp ? "0 0 8px #ff2e5b" : "none",
+                }}
+              />
+            ))}
+            {Array.from({ length: ghostHp }).map((_, i) => (
+              <div
+                key={`g-${i}`}
+                className="h-3 w-3 rounded-[2px] transition-all duration-100"
+                style={{
+                  background: "#2ec8ff",
+                  border: "1px solid #8ad8ff",
+                  boxShadow: "0 0 8px #2ec8ff",
                 }}
               />
             ))}

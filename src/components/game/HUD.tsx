@@ -4,6 +4,7 @@ import type { Floor } from "./dungeon/generate";
 type Props = {
   hp: number;
   maxHp: number;
+  ghostHp?: number;
   coins: number;
   floor: Floor;
   roomId: string;
@@ -15,6 +16,7 @@ type Props = {
 export function HUD({
   hp,
   maxHp,
+  ghostHp = 0,
   coins,
   floor,
   roomId,
@@ -25,7 +27,7 @@ export function HUD({
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-between p-3">
       <div className="flex flex-col gap-2">
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {Array.from({ length: maxHp }).map((_, i) => (
             <div
               key={i}
@@ -34,6 +36,17 @@ export function HUD({
                 background: i < hp ? "#ff2e5b" : "transparent",
                 border: "1px solid #ff2e5b66",
                 boxShadow: i < hp ? "0 0 10px #ff2e5b" : "none",
+              }}
+            />
+          ))}
+          {Array.from({ length: ghostHp }).map((_, i) => (
+            <div
+              key={`g-${i}`}
+              className="h-3.5 w-3.5 rounded-[2px]"
+              style={{
+                background: "#2ec8ff",
+                border: "1px solid #8ad8ff",
+                boxShadow: "0 0 10px #2ec8ff",
               }}
             />
           ))}

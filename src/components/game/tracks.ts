@@ -25,9 +25,9 @@ export type Pattern = Cell[][];
 
 export const VARIANTS: Record<TrackId, [string, string, string]> = {
   kick: ["Kick A (Pesado)", "Kick B (Sub-Kick)", "Kick C (Explosivo)"],
-  snare: ["Snare A (Pulso Slow)", "Snare B (Escudo)", "Snare C (Controle)"],
+  snare: ["Snare A (Pulso Slow)", "Snare B (Escudo)", "Snare C (Marca)"],
   hat: ["Hat A (Leque)", "Hat B (Dash)", "Hat C (Teleguiado)"],
-  synth: ["Synth A (Poça Slow)", "Synth B (Laser)", "Synth C (Vamp Bass)"],
+  synth: ["Synth A (Poça Sonora)", "Synth B (Laser)", "Synth C (Vamp Bass)"],
 };
 
 export const VARIANT_TAG = ["A", "B", "C"] as const;

@@ -167,8 +167,14 @@ type Shot = {
   hit?: Set<string>;
   /** desaceleracao leve nos inimigos atingidos (s) */
   slow?: number;
-  /** congelamento ultracurto exclusivo de blocos Plus (+) (s) */
+  /** congelamento ultracurto (s) */
   freeze?: number;
+  /** multiplicador de dano por inimigo atravessado (Kick A+) */
+  pierceScale?: number;
+  /** multiplicador de dano e velocidade por ricochete (Kick B+) */
+  bounceScale?: number;
+  /** quantidade de estilhaços ao explodir (Kick C+) */
+  shatter?: number;
   /** explode em area ao impactar */
   explode?: boolean;
   /** persegue o inimigo mais proximo */
@@ -194,8 +200,11 @@ type Blast = {
   color?: string;
   slow?: number | undefined;
   freeze?: number | undefined;
+  markT?: number | undefined;
+  markBonus?: number | undefined;
+  markExplode?: boolean | undefined;
 };
-/** Poca de som: dano continuo em area (Synth A/C). */
+/** Poca de som: dano continuo em area (Synth A/A+). */
 type Pool = {
   x: number;
   y: number;
@@ -204,12 +213,12 @@ type Pool = {
   life: number;
   dmg: number;
   tick: number;
-  /** desaceleracao leve na area (s) */
-  slow?: number;
-  /** congelamento ultracurto exclusivo de blocos Plus (+) (s) */
-  freeze?: number;
+  /** expansao de raio em px/s (Synth A+) */
+  growRate?: number;
+  /** aplica dano residual apos sair da poca (Synth A+) */
+  burnT?: number;
 };
-/** Feixe laser continuo (Synth B). */
+/** Feixe laser continuo (Synth B/B+). */
 type Beam = {
   x: number;
   y: number;
@@ -218,8 +227,8 @@ type Beam = {
   life: number;
   dmg: number;
   tick: number;
-  slow?: number;
-  freeze?: number;
+  /** rotacao angular em rad/s (Synth B+) */
+  rotSpeed?: number;
 };
 type Pickup = { x: number; y: number; kind: "block" | "coin"; track?: TrackId; color: string };
 type Pedestal = { x: number; y: number; item: ShopItemId; sold: boolean };
@@ -243,6 +252,7 @@ export function NeonDungeon() {
   const [bpm, setBpm] = useState(120);
   const [maxHp, setMaxHp] = useState(START_HP);
   const [hp, setHp] = useState(START_HP);
+  const [ghostHp, setGhostHp] = useState(0);
   const [kills, setKills] = useState(0);
   const [floor, setFloor] = useState<Floor>(() => generateFloor(1));
   const [roomId, setRoomId] = useState<string>(() => key(2, 2));
@@ -401,6 +411,12 @@ export function NeonDungeon() {
   const beams = useRef<Beam[]>([]);
   const dash = useRef({ x: 0, y: 0, t: 0 });
   const lastMove = useRef({ x: 0, y: 0 });
+  const hpRef = useRef(hp);
+  hpRef.current = hp;
+  const ghostHpRef = useRef(0);
+  const ghostTimerRef = useRef(0);
+  const ghostCounterRef = useRef(0);
+  const vampPlus = useRef(0);
   const vamp = useRef(0);
   const shield = useRef(0);
   const pulse = useRef(0);
@@ -611,11 +627,40 @@ export function NeonDungeon() {
     return true;
   };
 
+  const grantGhostHp = useCallback((amount: number, dur: number, counterDmg = 0) => {
+    const next = Math.max(ghostHpRef.current, amount);
+    ghostHpRef.current = next;
+    ghostTimerRef.current = Math.max(ghostTimerRef.current, dur);
+    ghostCounterRef.current = Math.max(ghostCounterRef.current, counterDmg);
+    setGhostHp(next);
+  }, []);
+
   const damagePlayer = useCallback((amount: number) => {
     if (cheatsRef.current.CM6 || invuln.current > 0 || deadRef.current) return;
+    let remaining = amount;
+    if (ghostHpRef.current > 0) {
+      if (ghostCounterRef.current > 0) {
+        blasts.current.push({
+          x: player.current.x,
+          y: player.current.y,
+          t: 0,
+          hit: new Set(),
+          color: "#2ec8ff",
+          dmg: ghostCounterRef.current,
+          speed: 320,
+          maxT: 0.45,
+        });
+        ghostCounterRef.current = 0;
+      }
+      const absorbed = Math.min(ghostHpRef.current, remaining);
+      ghostHpRef.current -= absorbed;
+      setGhostHp(ghostHpRef.current);
+      remaining -= absorbed;
+      if (remaining <= 0) return;
+    }
     invuln.current = 1;
     setHp((h) => {
-      const n = Math.max(0, h - amount);
+      const n = Math.max(0, h - remaining);
       if (n === 0) {
         setDead(true);
         deadRef.current = true;
@@ -735,6 +780,12 @@ export function NeonDungeon() {
     setBpmMod(0);
     setMaxHp(START_HP);
     setHp(START_HP);
+    ghostHpRef.current = 0;
+    ghostTimerRef.current = 0;
+    ghostCounterRef.current = 0;
+    setGhostHp(0);
+    vamp.current = 0;
+    vampPlus.current = 0;
     setDead(false);
     deadRef.current = false;
     glitch.current = 0;
@@ -803,9 +854,9 @@ export function NeonDungeon() {
 
     /* Piso Amplificador: dobra tamanho e dano dos projeteis */
     const amp = tileAt(r, cx, cy) === T.AMPLIFIER;
-    const dMul = (rare ? 1.35 : 1) * (amp ? 2 : 1);
+    const dMul = amp ? 2 : 1;
     const sMul = amp ? 2 : 1;
-    const stepDur = 60 / Math.max(30, bpmRef.current) / 4;
+    const stepDur = 60 / Math.max(40, bpmRef.current) / 4 / settingsRef.current.gameSpeed;
 
     const shoot = (opts: Partial<Shot> & { vx: number; vy: number }) => {
       shots.current.push({
@@ -816,30 +867,27 @@ export function NeonDungeon() {
         r: 6 * sMul,
         dmg: 6 * dMul,
         hostile: false,
-        pierce: rare,
-        freeze: rare ? 0.3 : 0,
+        pierce: false,
         hit: new Set<string>(),
         ...opts,
       } as Shot);
     };
 
     if (track.id === "kick") {
-      /* Acoes ofensivas diretas (A = Pesado, B = Sub-Kick, C = Explosivo) */
+      /* KICK A = Pesado / A+ = Perfurador | B = Sub-Kick / B+ = Ricochete Crescente | C = Explosivo / C+ = Fragmentacao */
       if (variant === 1) {
-        // Kick B (Sub-Kick): disparo duplo rapido que ricocheteia nas paredes
         for (const off of [-0.07, 0.07])
           shoot({
             vx: Math.cos(a + off) * 420,
             vy: Math.sin(a + off) * 420,
             r: 5 * sMul,
             dmg: 5 * dMul,
-            life: 2.2,
+            life: rare ? 3.0 : 2.2,
             shape: "diamond",
-            bounce: 3,
-            slow: 1.0,
+            bounce: rare ? 5 : 3,
+            bounceScale: rare ? 1.3 : 1,
           });
       } else if (variant === 2) {
-        // Kick C (Explosivo): bomba lenta que explode em area media
         shoot({
           vx: f.x * 240,
           vy: f.y * 240,
@@ -850,19 +898,17 @@ export function NeonDungeon() {
           life: 1.1,
           boomR: 360,
           shape: "circle",
-          pierce: false,
-          slow: 1.4,
-          freeze: rare ? 0.35 : 0,
+          shatter: rare ? 6 : 0,
         });
       } else {
-        // Kick A (Pesado): projetil pesado com leve desaceleracao (sem repulsao)
         shoot({
           vx: f.x * 300,
           vy: f.y * 300,
           r: 8 * sMul,
           dmg: 12 * dMul,
           shape: "square",
-          slow: 1.4,
+          pierce: rare,
+          pierceScale: rare ? 1.2 : 1,
         });
       }
       pulse.current = 1;
@@ -870,76 +916,67 @@ export function NeonDungeon() {
     }
 
     if (track.id === "hat") {
-      /* Velocidade e projecao rapida (A = Leque, B = Dash, C = Teleguiado) */
+      /* HAT A = Leque / A+ = Rajada de 5 | B = Dash / B+ = Dash Fantasma | C = Teleguiado / C+ = Enxame */
       if (variant === 1) {
-        // Hat B (Dash): impulso curto + poca sonora que desacelera levemente
         const mv = lastMove.current;
         const len = Math.hypot(mv.x, mv.y);
         const dx = len > 0.05 ? mv.x / len : f.x;
         const dy = len > 0.05 ? mv.y / len : f.y;
-        dash.current = { x: dx, y: dy, t: 0.16 };
-        invuln.current = Math.max(invuln.current, 0.16);
-        pools.current.push({
-          x: cx,
-          y: cy,
-          r: 34 * sMul,
-          t: 0,
-          life: 0.9,
-          dmg: 2 * dMul,
-          tick: 0,
-          slow: 1.2,
-          freeze: rare ? 0.28 : 0,
-        });
+        dash.current = { x: dx, y: dy, t: rare ? 0.22 : 0.16 };
+        /* Vida fantasma exatamente enquanto o cursor estiver neste bloco */
+        grantGhostHp(rare ? 2 : 1, stepDur);
+        if (rare) {
+          /* 3 pos-imagens que detonam em pequenos pulsos atras do jogador */
+          for (let i = 0; i < 3; i++) {
+            blasts.current.push({
+              x: cx - dx * (i * 22),
+              y: cy - dy * (i * 22),
+              t: 0,
+              hit: new Set(),
+              color: "#ffe23d",
+              dmg: 3 * dMul,
+              speed: 150,
+              maxT: 0.3,
+            });
+          }
+        }
       } else if (variant === 2) {
-        // Hat C (Teleguiado): 2 triangulos teleguiados persistentes
-        for (const off of [-0.25, 0.25])
+        const offsets = rare ? [-0.45, -0.15, 0.15, 0.45] : [-0.25, 0.25];
+        const spd = rare ? 540 : 460;
+        for (const off of offsets)
           shoot({
-            vx: Math.cos(a + off) * 460,
-            vy: Math.sin(a + off) * 460,
+            vx: Math.cos(a + off) * spd,
+            vy: Math.sin(a + off) * spd,
             r: 4 * sMul,
             dmg: 3 * dMul,
             life: 3,
-            homing: 9,
+            homing: rare ? 14 : 9,
             shape: "triangle",
-            freeze: rare ? 0.25 : 0,
           });
       } else {
-        // Hat A (Leque): leque triplo rapido
-        for (const off of [-0.25, 0, 0.25])
+        const offsets = rare ? [-0.4, -0.2, 0, 0.2, 0.4] : [-0.25, 0, 0.25];
+        const spd = rare ? 840 : 720;
+        for (const off of offsets)
           shoot({
-            vx: Math.cos(a + off) * 720,
-            vy: Math.sin(a + off) * 720,
+            vx: Math.cos(a + off) * spd,
+            vy: Math.sin(a + off) * spd,
             r: 3.5 * sMul,
-            dmg: 2 * dMul,
+            dmg: (rare ? 2.4 : 2) * dMul,
             life: 1.2,
             shape: "square",
-            freeze: rare ? 0.22 : 0,
           });
       }
       return;
     }
 
     if (track.id === "snare") {
-      /* Controle de area sem repulsao e sem afetar projeteis (A = Slow, B = Escudo, C = Controle) */
+      /* SNARE A = Pulso Slow / A+ = Criopulso | B = Escudo / B+ = Contra-Ataque | C = Marca / C+ = Ressonancia */
       if (variant === 1) {
-        // Snare B (Escudo): breve protecao pessoal + pulso leve de desaceleracao
-        invuln.current = Math.max(invuln.current, 0.35);
-        blasts.current.push({
-          x: cx,
-          y: cy,
-          t: 0,
-          hit: new Set(),
-          color: rare ? "#ffffff" : "#2ec8ff",
-          dmg: 1.5 * dMul,
-          speed: 190,
-          maxT: 0.45,
-          slow: 1.8,
-          freeze: rare ? 0.4 : 0,
-        });
+        /* Vida fantasma exatamente enquanto o cursor estiver neste bloco (quebravel por dano massivo) */
+        grantGhostHp(rare ? 3 : 2, stepDur, rare ? 14 * dMul : 0);
         return;
       }
       if (variant === 2) {
-        // Snare C (Controle): onda focada com desaceleracao mais longa; Plus (+) congela brevemente
         blasts.current.push({
           x: cx,
           y: cy,
@@ -947,14 +984,14 @@ export function NeonDungeon() {
           hit: new Set(),
           color: rare ? "#ffffff" : "#8ad8ff",
           dmg: 2 * dMul,
-          speed: 165,
-          maxT: 0.55,
-          slow: 2.5,
-          freeze: rare ? 0.5 : 0,
+          speed: 220,
+          maxT: 0.5,
+          markT: rare ? 3.5 : 3.0,
+          markBonus: rare ? 0.65 : 0.4,
+          markExplode: rare,
         });
         return;
       }
-      // Snare A (Pulso Slow): desacelera levemente inimigos na area (sem repulsao nem afetar projeteis)
       blasts.current.push({
         x: cx,
         y: cy,
@@ -965,31 +1002,30 @@ export function NeonDungeon() {
         speed: 240,
         maxT: 0.5,
         slow: 2.0,
-        freeze: rare ? 0.42 : 0,
+        freeze: rare ? 0.45 : 0,
       });
       return;
     }
 
-    /* synth / bass: area e modificadores (A = Poca Slow, B = Laser, C = Vamp Bass) */
+    /* SYNTH A = Poca Sonora / A+ = Poca Expansiva | B = Laser / B+ = Cruz Laser | C = Vamp Bass / C+ = Sifao */
     if (variant === 1) {
-      // Synth B (Laser): dois feixes opostos que varrem a sala durante o step
-      for (const off of [0, Math.PI])
+      const angles = rare ? [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2] : [0, Math.PI];
+      for (const off of angles)
         beams.current.push({
           x: cx,
           y: cy,
           a: a + off,
           t: 0,
-          life: Math.max(0.14, stepDur * 1.4),
+          life: Math.max(0.16, stepDur * 1.4),
           dmg: 4 * dMul,
           tick: 0,
-          slow: 1.2,
-          freeze: rare ? 0.28 : 0,
+          rotSpeed: rare ? 1.4 : 0,
         });
       return;
     }
     if (variant === 2) {
-      // Synth C (Vamp Bass): janela de cura + estrelas teleguiadas + poca com slow leve
-      vamp.current = 2;
+      if (rare) vampPlus.current = 2.5;
+      else vamp.current = 2;
       for (const off of [-1, 1])
         shoot({
           vx: Math.cos(a + off * 0.9) * 180,
@@ -1000,34 +1036,21 @@ export function NeonDungeon() {
           homing: 4,
           shape: "star",
           color: rare ? "#ffffff" : "#3dff9e",
-          freeze: rare ? 0.3 : 0,
         });
-      pools.current.push({
-        x: cx,
-        y: cy,
-        r: 70 * sMul,
-        t: 0,
-        life: 2,
-        dmg: 1.5 * dMul,
-        tick: 0,
-        slow: 1.5,
-        freeze: rare ? 0.3 : 0,
-      });
       return;
     }
-    // Synth A (Poca Slow): poca de som por 2s com desaceleracao leve (sem repulsao)
     pools.current.push({
       x: cx + f.x * 40,
       y: cy + f.y * 40,
-      r: 62 * sMul,
+      r: (rare ? 52 : 62) * sMul,
       t: 0,
-      life: 2,
+      life: rare ? 3 : 2,
       dmg: 3 * dMul,
       tick: 0,
-      slow: 1.6,
-      freeze: rare ? 0.3 : 0,
+      growRate: rare ? 24 : 0,
+      burnT: rare ? 2.5 : 0,
     });
-  }, []);
+  }, [grantGhostHp]);
 
   /* ---- passo do sequenciador: inimigos ritmicos ---- */
   const handleStep = useCallback(() => {
@@ -1471,6 +1494,24 @@ export function NeonDungeon() {
           if ((e.chillT ?? 0) > 0) e.chillT = Math.max(0, (e.chillT ?? 0) - dt);
           if ((e.slowT ?? 0) > 0) e.slowT = Math.max(0, (e.slowT ?? 0) - dt);
           if ((e.boostT ?? 0) > 0) e.boostT = Math.max(0, (e.boostT ?? 0) - dt);
+          if ((e.markT ?? 0) > 0) {
+            e.markT = Math.max(0, (e.markT ?? 0) - dt);
+            if (e.markT <= 0) {
+              e.markBonus = 0;
+              e.markExplode = false;
+            }
+          }
+          if ((e.burnT ?? 0) > 0) {
+            e.burnT = Math.max(0, (e.burnT ?? 0) - dt);
+            e.burnTick = (e.burnTick ?? 0) + dt;
+            if (e.burnTick >= 0.5) {
+              e.burnTick = 0;
+              e.hp -= 1.5;
+              e.hitFlash = 0.08;
+            }
+          } else {
+            e.burnTick = 0;
+          }
           if ((e.acidT ?? 0) > 0) {
             e.acidT = Math.max(0, (e.acidT ?? 0) - dt);
             e.acidTick = (e.acidTick ?? 0) + dt;
@@ -1953,7 +1994,7 @@ export function NeonDungeon() {
           s.y += s.vy * dt;
           s.life -= dt;
           if (s.life <= 0) {
-            if (s.explode)
+            if (s.explode) {
               blasts.current.push({
                 x: s.x,
                 y: s.y,
@@ -1965,15 +2006,40 @@ export function NeonDungeon() {
                 maxT: 0.4,
                 color: s.color,
               });
+              if (s.shatter && s.shatter > 0) {
+                for (let i = 0; i < s.shatter; i++) {
+                  const ang = (i / s.shatter) * Math.PI * 2;
+                  shots.current.push({
+                    x: s.x,
+                    y: s.y,
+                    vx: Math.cos(ang) * 380,
+                    vy: Math.sin(ang) * 380,
+                    life: 0.7,
+                    color: "#ffffff",
+                    r: 4,
+                    dmg: 4,
+                    hostile: false,
+                    pierce: false,
+                    shape: "diamond",
+                    hit: new Set<string>(),
+                  });
+                }
+              }
+            }
             return false;
           }
           if (blocksShot(cur, s.x, s.y)) {
-            /* Sub-Kick: ricochete nas paredes */
+            /* Sub-Kick / Ricochete Crescente: ricochete nas paredes */
             if (s.bounce && s.bounce > 0) {
               s.bounce -= 1;
               const bx = blocksShot(cur, s.x + Math.sign(s.vx) * 6, s.y - s.vy * dt);
               if (bx) s.vx *= -1;
               else s.vy *= -1;
+              if (s.bounceScale && s.bounceScale > 1) {
+                s.dmg *= s.bounceScale;
+                s.vx *= Math.min(1.18, s.bounceScale);
+                s.vy *= Math.min(1.18, s.bounceScale);
+              }
               s.x -= s.vx * dt;
               s.y -= s.vy * dt;
               if (!s.hostile) hitPillar(cur, s.x, s.y, s.dmg);
@@ -1981,7 +2047,7 @@ export function NeonDungeon() {
               return true;
             }
             if (!s.hostile) hitPillar(cur, s.x, s.y, s.dmg);
-            if (s.explode)
+            if (s.explode) {
               blasts.current.push({
                 x: s.x,
                 y: s.y,
@@ -1993,6 +2059,26 @@ export function NeonDungeon() {
                 maxT: 0.4,
                 color: s.color,
               });
+              if (s.shatter && s.shatter > 0) {
+                for (let i = 0; i < s.shatter; i++) {
+                  const ang = (i / s.shatter) * Math.PI * 2;
+                  shots.current.push({
+                    x: s.x,
+                    y: s.y,
+                    vx: Math.cos(ang) * 380,
+                    vy: Math.sin(ang) * 380,
+                    life: 0.7,
+                    color: "#ffffff",
+                    r: 4,
+                    dmg: 4,
+                    hostile: false,
+                    pierce: false,
+                    shape: "diamond",
+                    hit: new Set<string>(),
+                  });
+                }
+              }
+            }
             return false;
           }
           if (s.hostile) {
@@ -2008,7 +2094,8 @@ export function NeonDungeon() {
               if (e.spawnT > 0) continue;
               if (s.hit?.has(e.uid)) continue;
               if (Math.hypot(s.x - e.x, s.y - e.y) < e.size / 2 + s.r) {
-                e.hp -= s.dmg;
+                const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
+                e.hp -= s.dmg * markMul;
                 e.hitFlash = 0.15;
                 if (s.slow) e.slowT = Math.max(e.slowT ?? 0, s.slow);
                 if (s.freeze && e.stun <= 0) e.stun = s.freeze;
@@ -2023,12 +2110,30 @@ export function NeonDungeon() {
                     speed: s.boomR ?? 300,
                     maxT: 0.4,
                     color: s.color,
-                    slow: s.slow,
-                    freeze: s.freeze,
                   });
+                  if (s.shatter && s.shatter > 0) {
+                    for (let i = 0; i < s.shatter; i++) {
+                      const ang = (i / s.shatter) * Math.PI * 2;
+                      shots.current.push({
+                        x: s.x,
+                        y: s.y,
+                        vx: Math.cos(ang) * 380,
+                        vy: Math.sin(ang) * 380,
+                        life: 0.7,
+                        color: "#ffffff",
+                        r: 4,
+                        dmg: 4,
+                        hostile: false,
+                        pierce: false,
+                        shape: "diamond",
+                        hit: new Set<string>(),
+                      });
+                    }
+                  }
                   return false;
                 }
                 if (!s.pierce) return false;
+                if (s.pierceScale && s.pierceScale > 1) s.dmg *= s.pierceScale;
                 s.hit?.add(e.uid);
               }
             }
@@ -2056,39 +2161,47 @@ export function NeonDungeon() {
               if (e.spawnT > 0 || b.hit.has(e.uid)) continue;
               if (Math.hypot(e.x - b.x, e.y - b.y) < rad) {
                 b.hit.add(e.uid);
-                e.hp -= b.dmg ?? 4;
+                const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
+                e.hp -= (b.dmg ?? 4) * markMul;
                 e.hitFlash = 0.15;
                 if (b.slow) e.slowT = Math.max(e.slowT ?? 0, b.slow);
                 if (b.freeze && e.stun <= 0) e.stun = b.freeze;
+                if (b.markT) {
+                  e.markT = Math.max(e.markT ?? 0, b.markT);
+                  e.markBonus = Math.max(e.markBonus ?? 0, b.markBonus ?? 0.4);
+                  if (b.markExplode) e.markExplode = true;
+                }
               }
             }
           }
           return b.t < maxT;
         });
 
-        /* pocas de som: dano continuo + desaceleracao leve (e micro-freeze em blocos +) */
+        /* pocas de som (Synth A / A+ expansiva com burn residual) */
         pools.current = pools.current.filter((pl) => {
           pl.t += dt;
+          if (pl.growRate) pl.r += pl.growRate * dt;
           pl.tick += dt;
           if (pl.tick >= 0.25) {
             pl.tick = 0;
             for (const e of cur.enemies) {
               if (e.spawnT > 0) continue;
               if (Math.hypot(e.x - pl.x, e.y - pl.y) < pl.r + e.size / 2) {
-                e.hp -= pl.dmg;
+                const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
+                e.hp -= pl.dmg * markMul;
                 e.hitFlash = 0.1;
-                if (vamp.current > 0) e.vamp = 1.2;
-                if (pl.slow) e.slowT = Math.max(e.slowT ?? 0, pl.slow);
-                if (pl.freeze && e.stun <= 0) e.stun = pl.freeze;
+                if (vamp.current > 0 || vampPlus.current > 0) e.vamp = 1.2;
+                if (pl.burnT) e.burnT = Math.max(e.burnT ?? 0, pl.burnT);
               }
             }
           }
           return pl.t < pl.life;
         });
 
-        /* feixes laser continuos */
+        /* feixes laser continuos (Synth B / B+ Cruz giratoria) */
         beams.current = beams.current.filter((bm) => {
           bm.t += dt;
+          if (bm.rotSpeed) bm.a += bm.rotSpeed * dt;
           bm.tick += dt;
           if (bm.tick >= 0.12) {
             bm.tick = 0;
@@ -2104,11 +2217,10 @@ export function NeonDungeon() {
               for (const e of cur.enemies) {
                 if (e.spawnT > 0) continue;
                 if (Math.hypot(e.x - bx, e.y - by) < e.size / 2 + 8) {
-                  e.hp -= bm.dmg;
+                  const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
+                  e.hp -= bm.dmg * markMul;
                   e.hitFlash = 0.1;
-                  if (vamp.current > 0) e.vamp = 1.2;
-                  if (bm.slow) e.slowT = Math.max(e.slowT ?? 0, bm.slow);
-                  if (bm.freeze && e.stun <= 0) e.stun = bm.freeze;
+                  if (vamp.current > 0 || vampPlus.current > 0) e.vamp = 1.2;
                 }
               }
             }
@@ -2117,14 +2229,47 @@ export function NeonDungeon() {
         });
 
         vamp.current = Math.max(0, vamp.current - dt);
+        vampPlus.current = Math.max(0, vampPlus.current - dt);
+
+        /* Vida fantasma expira exatamente quando o cursor do BPM sai do bloco */
+        if (ghostTimerRef.current > 0) {
+          ghostTimerRef.current = Math.max(0, ghostTimerRef.current - dt);
+          if (ghostTimerRef.current <= 0 && ghostHpRef.current > 0) {
+            ghostHpRef.current = 0;
+            ghostCounterRef.current = 0;
+            setGhostHp(0);
+          }
+        }
 
         /* deaths + coins + room clear */
         const dying = cur.enemies.filter((e) => e.hp <= 0);
         if (dying.length) {
           for (const e of dying) {
-            /* Vamp Bass: 10% de chance de restaurar 1 HP */
-            if ((e.vamp > 0 || vamp.current > 0) && Math.random() < 0.1) {
-              setHp((h) => Math.min(h + 1, maxHpRef.current));
+            /* Snare C+ (Ressonancia): inimigo marcado explode em cadeia espalhando a marca */
+            if (e.markExplode && (e.markT ?? 0) > 0) {
+              blasts.current.push({
+                x: e.x,
+                y: e.y,
+                t: 0,
+                hit: new Set([e.uid]),
+                color: "#8ad8ff",
+                dmg: 8,
+                speed: 240,
+                maxT: 0.4,
+                markT: 3.0,
+                markBonus: 0.65,
+                markExplode: true,
+              });
+            }
+            /* Synth C (Vamp Bass 10%) / Synth C+ (Sifao 25%, converte excesso em +3 moedas) */
+            const isSiphon = vampPlus.current > 0;
+            const healChance = isSiphon ? 0.25 : e.vamp > 0 || vamp.current > 0 ? 0.1 : 0;
+            if (healChance > 0 && Math.random() < healChance) {
+              if (isSiphon && hpRef.current >= maxHpRef.current) {
+                addCoins(3);
+              } else {
+                setHp((h) => Math.min(h + 1, maxHpRef.current));
+              }
             }
             const n = e.size > 40 ? 12 : 1 + Math.floor(Math.random() * 3);
             for (let i = 0; i < n; i++) {
@@ -2561,13 +2706,13 @@ export function NeonDungeon() {
         ctx.restore();
       }
 
-      if (shield.current > 0) {
+      if (shield.current > 0 || ghostHpRef.current > 0) {
         ctx.save();
-        ctx.globalAlpha = Math.min(1, shield.current * 2);
+        ctx.globalAlpha = ghostHpRef.current > 0 ? 0.85 : Math.min(1, shield.current * 2);
         ctx.shadowBlur = 18;
         ctx.shadowColor = "#2ec8ff";
         ctx.strokeStyle = "#2ec8ff";
-        ctx.lineWidth = 3;
+        ctx.lineWidth = ghostHpRef.current > 0 ? 3 : 2;
         ctx.beginPath();
         ctx.arc(player.current.x, player.current.y, 28, 0, Math.PI * 2);
         ctx.stroke();
@@ -2693,6 +2838,7 @@ export function NeonDungeon() {
             <MobileHUD
               hp={hp}
               maxHp={maxHp}
+              ghostHp={ghostHp}
               coins={coins}
               floor={floor}
               roomId={roomId}
@@ -2724,6 +2870,7 @@ export function NeonDungeon() {
           <HUD
             hp={hp}
             maxHp={maxHp}
+            ghostHp={ghostHp}
             coins={coins}
             floor={floor}
             roomId={roomId}

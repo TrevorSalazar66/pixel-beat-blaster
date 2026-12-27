@@ -291,6 +291,13 @@ export type Enemy = {
   chillT?: number;
   /** desaceleracao leve por blocos do Mix (-25% velocidade, sem repulsao) */
   slowT?: number;
+  /** marca do Snare C / C+ (recebe +40% ou +65% de dano) */
+  markT?: number;
+  markBonus?: number;
+  markExplode?: boolean;
+  /** dano residual da Poca Expansiva (Synth A+) */
+  burnT?: number;
+  burnTick?: number;
   /** tempo restante sob acido (Chao Acido) */
   acidT?: number;
   acidTick?: number;
