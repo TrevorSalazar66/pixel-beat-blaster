@@ -259,6 +259,7 @@ export function NeonDungeon() {
   const [roomState, setRoomState] = useState<Room["state"]>("CLEARED");
   const [dead, setDead] = useState(false);
   const [transition, setTransition] = useState<string | null>(null);
+  const [rewardBanner, setRewardBanner] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -431,6 +432,8 @@ export function NeonDungeon() {
   const spikeT = useRef(0);
   const glitch = useRef(0);
   const forgeNear = useRef(false);
+  const floorsSinceShop = useRef(0);
+  const floorsSinceForge = useRef(0);
 
   const room = () => floorRef.current.rooms[roomIdRef.current]!;
 
@@ -660,7 +663,9 @@ export function NeonDungeon() {
     }
     invuln.current = 1;
     setHp((h) => {
-      const n = Math.max(0, h - remaining);
+      /* Protecao absoluta anti-hitkill: ataque unico com vida cheia nunca zera o HP */
+      const safeDmg = h >= maxHpRef.current && maxHpRef.current >= 2 ? Math.min(remaining, maxHpRef.current - 1) : remaining;
+      const n = Math.max(0, h - safeDmg);
       if (n === 0) {
         setDead(true);
         deadRef.current = true;
@@ -684,12 +689,14 @@ export function NeonDungeon() {
     const canDrop =
       dropReward && (r.type === "NORMAL" || r.type === "REWARD" || r.type === "BOSS");
     if (canDrop) {
-      const n = r.type === "BOSS" ? 3 : 1;
+      const tier = floorRef.current.portalTier;
+      const n =
+        r.type === "BOSS" ? (tier === "BIGBOSS" ? 4 : tier === "BOSS" ? 3 : 2) : 1;
       for (let i = 0; i < n; i++) {
         const track = rollBlock();
         const t = TRACKS.find((x) => x.id === track)!;
         const baseY = r.type === "BOSS" ? H / 2 + TILE * 2 : H / 2;
-        const spot = safeDropSpot(r, W / 2 + (i - (n - 1) / 2) * 56, baseY);
+        const spot = safeDropSpot(r, W / 2 + (i - (n - 1) / 2) * 52, baseY);
         pickups.current.push({
           x: spot.x,
           y: spot.y,
@@ -698,10 +705,43 @@ export function NeonDungeon() {
           color: t.color,
         });
       }
+
+      /* Recompensas de marco: a cada 5 andares (Boss) e 15 andares (Big Boss) */
+      if (r.type === "BOSS" && (tier === "BOSS" || tier === "BIGBOSS")) {
+        let hpBonus = 1;
+        const notes: string[] = ["+1 HP Máx"];
+        const rareRoll = Math.random();
+        if (tier === "BIGBOSS") {
+          const plusTrack = rollBlock();
+          const plusVar = Math.floor(Math.random() * 3) as Variant;
+          giveBlock(plusTrack, true, plusVar, 1);
+          notes.push(`Bloco ${plusTrack.toUpperCase()} ${blockTag(plusVar, true)}`);
+          if (rareRoll < 0.5) {
+            hpBonus += 1;
+            notes.push("+1 HP Máx Raro!");
+          }
+        } else if (rareRoll < 0.25) {
+          if (Math.random() < 0.5) {
+            hpBonus += 1;
+            notes.push("+1 HP Máx Raro!");
+          } else {
+            const plusTrack = rollBlock();
+            const plusVar = Math.floor(Math.random() * 3) as Variant;
+            giveBlock(plusTrack, true, plusVar, 1);
+            notes.push(`Bloco ${plusTrack.toUpperCase()} ${blockTag(plusVar, true)}`);
+          }
+        }
+        setMaxHp((m) => m + hpBonus);
+        setHp((h) => Math.min(maxHpRef.current + hpBonus, h + hpBonus + (tier === "BIGBOSS" ? 1 : 0)));
+        setRewardBanner(
+          `${tier === "BIGBOSS" ? "BIG BOSS DERROTADO!" : "BOSS DERROTADO!"} ${notes.join(" · ")}`,
+        );
+        window.setTimeout(() => setRewardBanner(null), 3200);
+      }
     }
     setRoomState("CLEARED");
     bump();
-  }, []);
+  }, [giveBlock]);
 
   const ensurePedestals = useCallback((r: Room) => {
     if (r.type !== "SHOP" || pedestals.current[r.id]) return;
@@ -738,8 +778,20 @@ export function NeonDungeon() {
   );
 
   const goToFloor = useCallback((level: number) => {
-    setTransition(`Carregando Andar B${level}...`);
-    const f = generateFloor(level, floorOptsFromCheats(cheatsRef.current));
+    const f = generateFloor(level, {
+      ...floorOptsFromCheats(cheatsRef.current),
+      forceShop: floorsSinceShop.current >= 1,
+      forceForge: floorsSinceForge.current >= 2,
+    });
+    floorsSinceShop.current = f.hasShop ? 0 : floorsSinceShop.current + 1;
+    floorsSinceForge.current = f.hasForge ? 0 : floorsSinceForge.current + 1;
+    const tierLabel =
+      f.portalTier === "BIGBOSS"
+        ? " — BIG BOSS!"
+        : f.portalTier === "BOSS"
+          ? " — BOSS!"
+          : "";
+    setTransition(`Carregando Andar B${level}${tierLabel}`);
     floorRef.current = f;
     setFloor(f);
     setRoomId(f.startId);
@@ -792,6 +844,9 @@ export function NeonDungeon() {
     setPaused(false);
     setEditorOpen(false);
     setMapOpen(false);
+    setRewardBanner(null);
+    floorsSinceShop.current = 0;
+    floorsSinceForge.current = 0;
     goToFloor(1);
   }, [goToFloor]);
 
@@ -1542,7 +1597,10 @@ export function NeonDungeon() {
             e.behavior === "SIREN_HEALER" ||
             e.behavior === "BASS_QUAKE_DOUBLE" ||
             e.behavior === "BOSS_TRI_SPIRAL" ||
-            e.behavior === "PENTAGON_AMBUSH"
+            e.behavior === "PENTAGON_AMBUSH" ||
+            e.behavior === "SEMI_BOSS_PRISM" ||
+            e.behavior === "SEMI_BOSS_CORE" ||
+            e.behavior === "BIG_BOSS_OMEGA"
           ) {
             const nx = e.x + (ex / dist) * e.speed * spd * dt;
             const ny = e.y + (ey / dist) * e.speed * spd * dt;
@@ -1629,6 +1687,162 @@ export function NeonDungeon() {
                   pierce: false,
                   shape: "triangle",
                 });
+              }
+            }
+          }
+
+          /* ---------- semi-boss: Prisma Ressonante (leques + ondas) ---------- */
+          if (e.behavior === "SEMI_BOSS_PRISM") {
+            e.ang = (e.ang ?? 0) + dt * 1.8;
+            e.cooldown = Math.max(-0.4, e.cooldown - dt);
+            if (e.cooldown <= 0) {
+              e.cooldown = 1.5;
+              e.steps = (e.steps ?? 0) + 1;
+              const base = Math.atan2(ey, ex);
+              if (e.steps % 2 === 0) {
+                for (const off of [-0.35, -0.17, 0, 0.17, 0.35])
+                  shots.current.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(base + off) * 280,
+                    vy: Math.sin(base + off) * 280,
+                    life: 2.4,
+                    color: e.color,
+                    r: 4.5,
+                    dmg: e.damage,
+                    hostile: true,
+                    pierce: false,
+                    shape: "triangle",
+                  });
+              } else {
+                blasts.current.push({
+                  x: e.x,
+                  y: e.y,
+                  t: 0,
+                  hit: new Set(),
+                  hostile: true,
+                  dmg: e.damage,
+                  speed: 250,
+                  maxT: 0.65,
+                  color: e.color,
+                });
+              }
+            }
+          }
+
+          /* ---------- semi-boss: Nucleo Overclock (investida + anel radial) ---------- */
+          if (e.behavior === "SEMI_BOSS_CORE") {
+            e.cooldown = Math.max(-0.4, e.cooldown - dt);
+            if ((e.dashT ?? 0) > 0) {
+              e.dashT = Math.max(0, (e.dashT ?? 0) - dt);
+              const nx = e.x + (e.dvx ?? 0) * 440 * dt;
+              const ny = e.y + (e.dvy ?? 0) * 440 * dt;
+              if (!enemyBlocked(cur, nx, e.y, false, e.size)) e.x = nx;
+              else e.dashT = 0;
+              if (!enemyBlocked(cur, e.x, ny, false, e.size)) e.y = ny;
+              else e.dashT = 0;
+              clampToRoom(e);
+            } else if (e.cooldown <= 0) {
+              e.cooldown = 1.7;
+              e.steps = (e.steps ?? 0) + 1;
+              if (e.steps % 2 === 0) {
+                e.dashT = 0.28;
+                e.dvx = ex / dist;
+                e.dvy = ey / dist;
+                e.hitFlash = 0.15;
+              } else {
+                for (let i = 0; i < 8; i++) {
+                  const ang = (i / 8) * Math.PI * 2;
+                  shots.current.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(ang) * 210,
+                    vy: Math.sin(ang) * 210,
+                    life: 2.4,
+                    color: e.color,
+                    r: 5,
+                    dmg: e.damage,
+                    hostile: true,
+                    pierce: false,
+                    shape: "circle",
+                  });
+                }
+              }
+            }
+          }
+
+          /* ---------- big boss (a cada 15 andares): Omega Sintetizador ---------- */
+          if (e.behavior === "BIG_BOSS_OMEGA") {
+            e.ang = (e.ang ?? 0) + dt * 1.4;
+            e.cooldown = Math.max(-0.4, e.cooldown - dt);
+            if (e.cooldown <= 0) {
+              const frac = e.hp / Math.max(1, e.maxHp);
+              const phase = frac > 0.66 ? 0 : frac > 0.33 ? 1 : 2;
+              e.cooldown = phase === 2 ? 0.65 : phase === 1 ? 0.85 : 1.05;
+              const pat = (e.spawned ?? 0) % 4;
+              e.spawned = (e.spawned ?? 0) + 1;
+              const toP = Math.atan2(ey, ex);
+              if (pat === 0) {
+                const n = 12 + phase * 4;
+                for (let i = 0; i < n; i++) {
+                  const ang = (i / n) * Math.PI * 2 + (e.ang ?? 0);
+                  shots.current.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(ang) * (220 + phase * 30),
+                    vy: Math.sin(ang) * (220 + phase * 30),
+                    life: 2.8,
+                    color: "#ff3df0",
+                    r: 5,
+                    dmg: e.damage,
+                    hostile: true,
+                    pierce: false,
+                    shape: "diamond",
+                  });
+                }
+              } else if (pat === 1) {
+                for (let i = -2; i <= 2; i++)
+                  shots.current.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(toP + i * 0.22) * 340,
+                    vy: Math.sin(toP + i * 0.22) * 340,
+                    life: 2.5,
+                    color: "#2ec8ff",
+                    r: 4.5,
+                    dmg: e.damage,
+                    hostile: true,
+                    pierce: false,
+                    shape: "triangle",
+                  });
+              } else if (pat === 2) {
+                blasts.current.push({
+                  x: e.x,
+                  y: e.y,
+                  t: 0,
+                  hit: new Set(),
+                  hostile: true,
+                  dmg: e.damage,
+                  speed: 310 + phase * 50,
+                  maxT: 0.75,
+                  color: "#ffe23d",
+                });
+              } else {
+                for (const off of [-0.55, 0, 0.55])
+                  shots.current.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(toP + off) * 160,
+                    vy: Math.sin(toP + off) * 160,
+                    life: 3.4,
+                    color: "#3dff9e",
+                    r: 5.5,
+                    dmg: e.damage,
+                    hostile: true,
+                    pierce: false,
+                    homing: 3,
+                    shape: "star",
+                  });
               }
             }
           }
@@ -2915,8 +3129,16 @@ export function NeonDungeon() {
         )}
 
         {transition && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 font-pixel text-[10px] uppercase text-neon-cyan">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 px-4 text-center font-pixel text-[10px] uppercase text-neon-cyan">
             {transition}
+          </div>
+        )}
+
+        {rewardBanner && !transition && !dead && (
+          <div className="pointer-events-none absolute inset-x-4 top-20 z-30 flex justify-center">
+            <div className="rounded-md border border-neon-yellow bg-background/90 px-3 py-2 text-center font-pixel text-[8px] uppercase text-neon-yellow shadow-[0_0_16px_rgba(255,226,61,0.5)]">
+              {rewardBanner}
+            </div>
           </div>
         )}
 

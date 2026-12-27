@@ -1,8 +1,9 @@
 import { DOOR_COLS, DOOR_ROWS, PILLAR_HP, ROOM_H, ROOM_W, T } from "./tiles";
 import {
-  COMMON_ENEMY_IDS,
+  BIG_BOSS_ID,
   BOSS_IDS,
   MAX_ENEMIES_PER_ROOM,
+  SEMI_BOSS_IDS,
   enemyCount,
   getDef,
   rollEnemyId,
@@ -36,11 +37,22 @@ export type Room = {
   ambushed?: boolean;
 };
 
+export type PortalTier = "SEMIBOSS" | "BOSS" | "BIGBOSS";
+
+export const getPortalTier = (level: number): PortalTier => {
+  if (level > 0 && level % 15 === 0) return "BIGBOSS";
+  if (level > 0 && level % 5 === 0) return "BOSS";
+  return "SEMIBOSS";
+};
+
 export type Floor = {
   level: number;
   rooms: Record<string, Room>;
   startId: string;
   bossId: string;
+  portalTier: PortalTier;
+  hasShop: boolean;
+  hasForge: boolean;
 };
 
 export const GRID = 5;
@@ -178,10 +190,13 @@ export type FloorOptions = {
   forcedBossId?: string | undefined;
   enemyMult?: number | undefined;
   noEnemyCap?: boolean | undefined;
+  forceShop?: boolean | undefined;
+  forceForge?: boolean | undefined;
 };
 
 export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
-  const target = 5 + level;
+  const target = Math.min(14, 7 + Math.floor(level / 2));
+  const portalTier = getPortalTier(level);
   const cells = new Map<string, { x: number; y: number }>();
   let cx = 2;
   let cy = 2;
@@ -242,15 +257,40 @@ export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
   }
   rooms[bossId]!.type = "BOSS";
 
-  // dead-end branches become shop / reward
+  // Prioriza dead-ends e usa salas normais de fallback para garantir Loja (min 1 a cada 2 andares) e Forja (min 1 a cada 3 andares)
   const deadEnds = Object.values(rooms).filter(
     (r) => r.doors.length === 1 && r.id !== startId && r.id !== bossId,
   );
-  if (deadEnds[0]) deadEnds[0].type = "SHOP";
-  if (deadEnds[1]) deadEnds[1].type = "REWARD";
-  /* Sala de Forja: semi-rara (nem todo andar tem) */
-  if (deadEnds[2] && Math.random() < 0.55) deadEnds[2].type = "FORGE";
-  else if (deadEnds[1] && Math.random() < 0.2) deadEnds[1].type = "FORGE";
+  const normalFallback = Object.values(rooms).filter(
+    (r) => r.id !== startId && r.id !== bossId && !deadEnds.includes(r),
+  );
+  const candidates = [...deadEnds, ...normalFallback];
+  let idx = 0;
+
+  const needShop = opts.forceShop || level % 2 === 0 || Math.random() < 0.6;
+  const needForge = opts.forceForge || level % 3 === 0 || Math.random() < 0.4;
+  let hasShop = false;
+  let hasForge = false;
+
+  if (needShop && candidates[idx]) {
+    candidates[idx]!.type = "SHOP";
+    hasShop = true;
+    idx++;
+  }
+  /* Possibilidade de uma segunda loja no mesmo andar (25% de chance se houver sala livre) */
+  if (hasShop && candidates[idx] && Math.random() < 0.25) {
+    candidates[idx]!.type = "SHOP";
+    idx++;
+  }
+  if (needForge && candidates[idx]) {
+    candidates[idx]!.type = "FORGE";
+    hasForge = true;
+    idx++;
+  }
+  if (candidates[idx] && Math.random() < 0.65) {
+    candidates[idx]!.type = "REWARD";
+    idx++;
+  }
 
   for (const r of Object.values(rooms)) {
     r.layout = pickLayout(r.type);
@@ -262,7 +302,7 @@ export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
       r.enemies = spawnEnemies(r, level, opts);
   }
 
-  return { level, rooms, startId, bossId };
+  return { level, rooms, startId, bossId, portalTier, hasShop, hasForge };
 }
 
 export function forceRoomOnFloor(
@@ -324,7 +364,11 @@ export function makeEnemy(
     behavior: def.behavior,
     color: def.color,
     size: boss
-      ? 64
+      ? def.id === BIG_BOSS_ID
+        ? 76
+        : SEMI_BOSS_IDS.includes(def.id)
+          ? 48
+          : 64
       : def.id === "pentagon_ambusher"
         ? 46
         : def.id === "infected_speaker"
@@ -361,7 +405,14 @@ export function spawnEnemies(room: Room, level: number, opts: FloorOptions = {})
         spots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
 
   if (room.type === "BOSS") {
-    const bossId = opts.forcedBossId ?? BOSS_IDS[Math.floor(Math.random() * BOSS_IDS.length)]!;
+    const tier = getPortalTier(level);
+    const bossId =
+      opts.forcedBossId ??
+      (tier === "BIGBOSS"
+        ? BIG_BOSS_ID
+        : tier === "BOSS"
+          ? BOSS_IDS[Math.floor(Math.random() * BOSS_IDS.length)]!
+          : SEMI_BOSS_IDS[Math.floor(Math.random() * SEMI_BOSS_IDS.length)]!);
     const boss = makeEnemy(
       bossId,
       (ROOM_W * TILE) / 2,

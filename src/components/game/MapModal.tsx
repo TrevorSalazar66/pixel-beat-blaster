@@ -51,7 +51,11 @@ export function MapModal({
               Mapa · Andar B{floor.level}
             </h2>
             <p className="mt-1 font-pixel text-[7px] uppercase text-muted-foreground">
-              Jogo pausado
+              {floor.portalTier === "BIGBOSS"
+                ? "BIG BOSS · Jogo pausado"
+                : floor.portalTier === "BOSS"
+                  ? "BOSS · Jogo pausado"
+                  : "Semi-Boss · Jogo pausado"}
             </p>
           </div>
           <button

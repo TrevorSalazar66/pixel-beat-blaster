@@ -16,8 +16,12 @@ export type Behavior =
   /* bosses alternativos */
   | "BOSS_BOUNCE_SPLIT"
   | "BOSS_TRI_SPIRAL"
-  /* emboscada pos-sala */
-  | "PENTAGON_AMBUSH";
+  /* big boss (a cada 15 andares) */
+  | "BIG_BOSS_OMEGA"
+  /* semi-bosses (sala do portal nos andares comuns) */
+  | "PENTAGON_AMBUSH"
+  | "SEMI_BOSS_PRISM"
+  | "SEMI_BOSS_CORE";
 
 /** Forma desenhada do inimigo. */
 export type EnemyShape = "square" | "circle" | "triangle" | "pentagon";
@@ -68,8 +72,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_synth_lord",
     name: "O Maestro Subwoofer",
-    hpBase: 630,
-    damageBase: 3,
+    hpBase: 420,
+    damageBase: 2,
     speed: 1.25,
     behavior: "BOSS_PATTERN_WAVES_AND_PROJECTILES",
     color: "#aa00ff",
@@ -77,8 +81,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_bouncer",
     name: "Sub-Esfera Ricochete",
-    hpBase: 570,
-    damageBase: 3,
+    hpBase: 390,
+    damageBase: 2,
     speed: 0,
     behavior: "BOSS_BOUNCE_SPLIT",
     color: "#00e5ff",
@@ -87,8 +91,8 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "boss_trigon",
     name: "Trigon Espiral",
-    hpBase: 600,
-    damageBase: 3,
+    hpBase: 400,
+    damageBase: 2,
     speed: 0.7,
     behavior: "BOSS_TRI_SPIRAL",
     fireRate: 0.14,
@@ -96,15 +100,50 @@ export const ENEMY_DEFS: EnemyDef[] = [
     shape: "triangle",
   },
   {
-    id: "pentagon_ambusher",
-    name: "Pentagono Emboscador",
-    hpBase: 70,
+    id: "big_boss_omega",
+    name: "Ômega Sintetizador",
+    hpBase: 860,
     damageBase: 2,
-    speed: 0.9,
+    speed: 1.0,
+    behavior: "BIG_BOSS_OMEGA",
+    fireRate: 0.9,
+    color: "#ff3df0",
+    shape: "pentagon",
+  },
+  {
+    id: "pentagon_ambusher",
+    name: "Pentágono Guardião",
+    hpBase: 115,
+    damageBase: 1,
+    speed: 0.95,
     behavior: "PENTAGON_AMBUSH",
-    fireRate: 1.3,
+    fireRate: 1.35,
     color: "#c8ff3d",
     shape: "pentagon",
+    variant: true,
+  },
+  {
+    id: "semi_boss_prism",
+    name: "Prisma Ressonante",
+    hpBase: 125,
+    damageBase: 1,
+    speed: 1.05,
+    behavior: "SEMI_BOSS_PRISM",
+    fireRate: 1.5,
+    color: "#00e5ff",
+    shape: "triangle",
+    variant: true,
+  },
+  {
+    id: "semi_boss_core",
+    name: "Núcleo Overclock",
+    hpBase: 135,
+    damageBase: 2,
+    speed: 1.15,
+    behavior: "SEMI_BOSS_CORE",
+    fireRate: 1.7,
+    color: "#ff6a00",
+    shape: "circle",
     variant: true,
   },
   {
@@ -213,11 +252,17 @@ export const COMMON_ENEMY_IDS = [
 ];
 
 /** Variantes elite: sorteadas com chance menor conforme o andar. */
-/** Bosses possiveis na sala de boss. */
+/** Semi-bosses da sala do portal (andares comuns). */
+export const SEMI_BOSS_IDS = ["pentagon_ambusher", "semi_boss_prism", "semi_boss_core"];
+
+/** Bosses a cada 5 andares (B5, B10, B20...). */
 export const BOSS_IDS = ["boss_synth_lord", "boss_bouncer", "boss_trigon"];
 
+/** Big Boss a cada 15 andares (B15, B30, B45...). */
+export const BIG_BOSS_ID = "big_boss_omega";
+
 /** Chance de uma emboscada pentagonal apos limpar a sala. */
-export const AMBUSH_CHANCE = 0.25;
+export const AMBUSH_CHANCE = 0.18;
 
 export const VARIANT_ENEMY_IDS = [
   "chaser_neon_elite",
@@ -238,10 +283,21 @@ export const rollEnemyId = (floor: number) =>
 
 export const getDef = (id: string) => ENEMY_DEFS.find((e) => e.id === id) ?? ENEMY_DEFS[0]!;
 
-/** Infinite difficulty scaling */
+/** Escalamento de vida ajustado para ciclos de 5 e 15 andares. */
 export const scaledHp = (base: number, floor: number) =>
-  Math.round(base * (1 + (floor - 1) * 0.25));
-export const scaledDamage = (base: number, floor: number) => base + Math.floor((floor - 1) / 3);
+  Math.round(base * (1 + (floor - 1) * 0.16));
+
+/**
+ * Escalamento de dano com teto anti-hitkill:
+ * - B1–B4 (player tem 3 HP): dano maximo 2 (nunca hitkill)
+ * - B5–B14 (player ganha +1 HP a cada 5 andares): dano maximo 2
+ * - B15+ (Big Boss e ciclos avancados): dano maximo 3 (player ja tem 6+ HP)
+ */
+export const scaledDamage = (base: number, floor: number) => {
+  const cap = floor >= 15 ? 3 : 2;
+  const bonus = floor >= 10 ? 1 : 0;
+  return Math.min(cap, Math.max(1, base + bonus));
+};
 /** Limite duro de inimigos vivos por sala. */
 export const MAX_ENEMIES_PER_ROOM = 12;
 /** Limite de inimigos simultaneos que um spawner mantem em campo. */
