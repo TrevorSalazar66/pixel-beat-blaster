@@ -9,6 +9,7 @@ type Props = {
   roomId: string;
   revealMap?: boolean;
   infiniteCoins?: boolean;
+  onOpenMap?: () => void;
 };
 
 export function HUD({
@@ -19,6 +20,7 @@ export function HUD({
   roomId,
   revealMap = false,
   infiniteCoins = false,
+  onOpenMap,
 }: Props) {
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-between p-3">
@@ -46,7 +48,14 @@ export function HUD({
         <div className="font-pixel text-[9px] uppercase text-neon-cyan drop-shadow-[0_0_8px_rgba(46,200,255,0.7)]">
           Andar B{floor.level}
         </div>
-        <Minimap floor={floor} currentId={roomId} revealMap={revealMap} />
+        <button
+          type="button"
+          onClick={onOpenMap}
+          aria-label="Abrir mapa completo"
+          className="pointer-events-auto cursor-pointer transition-transform hover:scale-105"
+        >
+          <Minimap floor={floor} currentId={roomId} revealMap={revealMap} />
+        </button>
       </div>
     </div>
   );

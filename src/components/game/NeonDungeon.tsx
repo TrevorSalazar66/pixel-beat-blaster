@@ -18,6 +18,7 @@ import { useHudLayout } from "@/hooks/useHudLayout";
 import { Sequencer } from "./Sequencer";
 import { SequencerEditor } from "./SequencerEditor";
 import { HUD } from "./HUD";
+import { MapModal } from "./MapModal";
 import { STEPS, TRACKS, countNotes, createPattern, type Pattern, type Variant } from "./tracks";
 import { PILLAR_HP, ROOM_H, ROOM_W, TILE, TILE_PROPS, T } from "./dungeon/tiles";
 import {
@@ -239,6 +240,7 @@ export function NeonDungeon() {
   const { settings, update: updateSettings } = useGameSettings();
   const hudLayout = useHudLayout(orientation);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [cheats, setCheats] = useState<CheatState>({});
   const cheatsRef = useRef<CheatState>(cheats);
   cheatsRef.current = cheats;
@@ -351,7 +353,14 @@ export function NeonDungeon() {
   deadRef.current = dead;
   const frozenRef = useRef(false);
   frozenRef.current =
-    paused || editorOpen || dead || settingsOpen || hudEditing || forgeOpen || transition !== null;
+    paused ||
+    editorOpen ||
+    dead ||
+    settingsOpen ||
+    mapOpen ||
+    hudEditing ||
+    forgeOpen ||
+    transition !== null;
 
   const keys = useRef<Record<string, boolean>>({});
   const player = useRef<Vec>({ x: W / 2, y: H / 2 });
@@ -2449,8 +2458,10 @@ export function NeonDungeon() {
               revealMap={!!cheats.CM2}
               infiniteCoins={!!cheats.CM7}
               onMix={() => setEditorOpen(true)}
+              onInventory={() => setEditorOpen(true)}
               onPause={() => setPaused((p) => !p)}
               onConfig={() => setSettingsOpen(true)}
+              onOpenMap={() => setMapOpen(true)}
             />
             {hudEditing && (
               <div className="absolute inset-x-0 bottom-3 z-40 flex justify-center">
@@ -2473,6 +2484,7 @@ export function NeonDungeon() {
             roomId={roomId}
             revealMap={!!cheats.CM2}
             infiniteCoins={!!cheats.CM7}
+            onOpenMap={() => setMapOpen(true)}
           />
         )}
         <Sequencer
@@ -2514,7 +2526,24 @@ export function NeonDungeon() {
           </div>
         )}
 
-        {paused && !dead && !editorOpen && (
+        {mapOpen && !dead && (
+          <MapModal
+            floor={floor}
+            currentId={roomId}
+            hp={hp}
+            maxHp={maxHp}
+            coins={coins}
+            kills={kills}
+            bpm={bpm}
+            notesCount={countNotes(pattern)}
+            revealMap={!!cheats.CM2}
+            infiniteCoins={!!cheats.CM7}
+            cheats={cheats}
+            onClose={() => setMapOpen(false)}
+          />
+        )}
+
+        {paused && !dead && !editorOpen && !mapOpen && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background/85">
             <p className="font-pixel text-sm uppercase text-neon-purple">Pausado</p>
             <button
