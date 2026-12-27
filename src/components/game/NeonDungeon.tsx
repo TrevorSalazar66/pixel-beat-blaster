@@ -58,15 +58,19 @@ import {
   scaledHp,
   type Enemy,
 } from "./dungeon/enemies";
+import { FORGE_INPUT, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
 import {
-  FORGE_INPUT,
-  FORGE_VARIANT_CHANCE,
-  SHOP_ITEMS,
-  forgeFee,
-  itemCost,
-  type ShopItemId,
-} from "./dungeon/shop";
+  MAX_CONSUMABLES,
+  generateShopOffers,
+  recycleValue,
+  rerollPrice,
+  type ConsumableId,
+  type RelicId,
+  type ShopOffer,
+} from "./dungeon/items";
 import { ForgeModal } from "./ForgeModal";
+import { InventoryModal } from "./InventoryModal";
+import { ShopModal } from "./ShopModal";
 
 const W = ROOM_W * TILE;
 const H = ROOM_H * TILE;
@@ -235,7 +239,6 @@ type Beam = {
   rotSpeed?: number;
 };
 type Pickup = { x: number; y: number; kind: "block" | "coin"; track?: TrackId; color: string };
-type Pedestal = { x: number; y: number; item: ShopItemId; sold: boolean };
 
 const emptyBlockInv = (): BlockInventory => ({});
 
@@ -255,6 +258,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const [paused, setPaused] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [blockInv, setBlockInv] = useState<BlockInventory>(emptyBlockInv);
+  const [invOpen, setInvOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shopMsg, setShopMsg] = useState<string | null>(null);
+  const [, setShopTick] = useState(0);
+  const [consumables, setConsumables] = useState<ConsumableId[]>([]);
+  const [relics, setRelics] = useState<Partial<Record<RelicId, number>>>({});
+  const relicsRef = useRef<Partial<Record<RelicId, number>>>({});
+  relicsRef.current = relics;
+  const overdriveT = useRef(0);
+  const [overdriveActive, setOverdriveActive] = useState(false);
   const [forgeOpen, setForgeOpen] = useState(false);
   const [forgeMsg, setForgeMsg] = useState<string | null>(null);
   const [coins, setCoins] = useState(0);
@@ -365,7 +378,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   touchRef.current = touchMode === true;
   const fireCd = useRef(0);
   const bpmRef = useRef(bpm);
-  bpmRef.current = bpm + bpmMod;
+  bpmRef.current = bpm + bpmMod + (overdriveActive ? 25 : 0);
   const maxHpRef = useRef(START_HP);
   const bpmModRef = useRef(0);
   bpmModRef.current = bpmMod;
@@ -397,6 +410,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   frozenRef.current =
     paused ||
     editorOpen ||
+    invOpen ||
+    shopOpen ||
     dead ||
     settingsOpen ||
     mapOpen ||
@@ -413,7 +428,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const blasts = useRef<Blast[]>([]);
   const pickups = useRef<Pickup[]>([]);
   const roomPickups = useRef<Record<string, Pickup[]>>({});
-  const pedestals = useRef<Record<string, Pedestal[]>>({});
+  const shopStocks = useRef<Record<string, { offers: ShopOffer[]; rerolls: number }>>({});
+  const shopNear = useRef(false);
 
   const addCoins = useCallback((delta: number) => {
     if (delta > 0) runCoinsRef.current += delta;
@@ -785,23 +801,17 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     bump();
   }, [giveBlock]);
 
-  const ensurePedestals = useCallback((r: Room) => {
-    if (r.type !== "SHOP" || pedestals.current[r.id]) return;
-    const items: ShopItemId[] = [...SHOP_ITEMS]
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3)
-      .map((i) => i.id);
-    pedestals.current[r.id] = items.map((item, i) => ({
-      x: W / 2 + (i - 1) * 130,
-      y: H / 2 + 40,
-      item,
-      sold: false,
-    }));
+  const ensureShopStock = useCallback((r: Room) => {
+    if (r.type !== "SHOP" || shopStocks.current[r.id]) return;
+    shopStocks.current[r.id] = {
+      offers: generateShopOffers(floorRef.current.level, relicsRef.current),
+      rerolls: 0,
+    };
   }, []);
 
   const enterRoom = useCallback(
     (r: Room) => {
-      ensurePedestals(r);
+      ensureShopStock(r);
       if (r.state === "UNVISITED") {
         if (r.enemies.length > 0) {
           r.state = "COMBAT";
@@ -816,7 +826,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       }
       bump();
     },
-    [clearRoom, ensurePedestals],
+    [clearRoom, ensureShopStock],
   );
 
   const goToFloor = useCallback((level: number) => {
@@ -856,13 +866,23 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     beams.current = [];
     pickups.current = [];
     roomPickups.current = {};
-    pedestals.current = {};
+    shopStocks.current = {};
+    setShopOpen(false);
     window.setTimeout(() => setTransition(null), 900);
   }, []);
 
   const restart = useCallback(() => {
     blockInvRef.current = emptyBlockInv();
     setBlockInv(emptyBlockInv());
+    setConsumables([]);
+    relicsRef.current = {};
+    setRelics({});
+    overdriveT.current = 0;
+    setOverdriveActive(false);
+    setInvOpen(false);
+    setShopOpen(false);
+    setShopMsg(null);
+    shopStocks.current = {};
     setForgeOpen(false);
     setForgeMsg(null);
     setPattern(createPattern());
@@ -910,6 +930,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         const inCombat = floorRef.current.rooms[roomIdRef.current]?.state === "COMBAT";
         if (!inCombat) setEditorOpen((v) => !v);
       }
+      if (k === "i") setInvOpen((v) => !v);
       if (k === "p" || k === "escape") setPaused((v) => !v);
     };
     const up = (e: KeyboardEvent) => {
@@ -923,28 +944,97 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     };
   }, []);
 
-  /* ---- shop purchase ---- */
-  const buy = useCallback((p: Pedestal) => {
-    const def = SHOP_ITEMS.find((i) => i.id === p.item)!;
-    const cost = itemCost(def, floorRef.current.level);
+  /* ---- inventario: usar consumivel e reciclar bloco ---- */
+  const useConsumable = useCallback(
+    (index: number) => {
+      const id = consumables[index];
+      if (!id) return;
+      setConsumables((prev) => prev.filter((_, i) => i !== index));
+      if (id === "heal_cell") {
+        setHp((h) => Math.min(h + 1, maxHpRef.current));
+      } else if (id === "overdrive_battery") {
+        overdriveT.current = 10;
+        setOverdriveActive(true);
+      } else if (id === "ghost_capsule") {
+        grantGhostHp(3, 4);
+      } else if (id === "phase_key") {
+        shots.current = shots.current.filter((s) => !s.hostile);
+        invuln.current = Math.max(invuln.current, 1);
+      }
+      playTrack("synth");
+    },
+    [consumables, grantGhostHp],
+  );
+
+  const recycleBlock = useCallback(
+    (track: TrackId, variant: Variant, rare: boolean) => {
+      if (getBlockCount(blockInvRef.current, track, variant, rare) <= 0) return;
+      giveBlock(track, rare, variant, -1);
+      addCoins(recycleValue(variant, rare));
+      playTrack(track);
+    },
+    [addCoins, giveBlock],
+  );
+
+  /* ---- loja: comprar oferta e re-roll ---- */
+  const buyShopOffer = useCallback(
+    (offerUid: string) => {
+      const stock = shopStocks.current[roomIdRef.current];
+      if (!stock) return;
+      const offer = stock.offers.find((o) => o.uid === offerUid);
+      if (!offer || offer.sold) return;
+      if (offer.kind === "consumable" && consumables.length >= MAX_CONSUMABLES) {
+        setShopMsg(`Mochila de itens cheia (${MAX_CONSUMABLES}/${MAX_CONSUMABLES}).`);
+        return;
+      }
+      const infCoins = !!cheatsRef.current.CM7;
+      if (!infCoins && coinsRef.current < offer.cost) {
+        setShopMsg("Notas douradas insuficientes.");
+        return;
+      }
+      offer.sold = true;
+      if (!infCoins) addCoins(-offer.cost);
+      if (offer.kind === "consumable") {
+        setConsumables((prev) => [...prev, offer.consumableId]);
+      } else if (offer.kind === "block") {
+        giveBlock(offer.track, offer.rare, offer.variant, 1);
+        recordBlockCollected(offer.track, offer.rare, offer.variant);
+      } else if (offer.kind === "relic") {
+        setRelics((prev) => {
+          const next = { ...prev, [offer.relicId]: (prev[offer.relicId] ?? 0) + 1 };
+          relicsRef.current = next;
+          return next;
+        });
+        if (offer.relicId === "synth_heart") {
+          setMaxHp((m) => m + 1);
+          setHp((h) => h + 1);
+        }
+      } else if (offer.kind === "bpm") {
+        setBpm((b) => b + 10);
+      }
+      setShopMsg(`Comprado: ${offer.name}`);
+      setShopTick((t) => t + 1);
+      playTrack("synth");
+    },
+    [addCoins, consumables.length, giveBlock, recordBlockCollected],
+  );
+
+  const rerollShop = useCallback(() => {
+    const stock = shopStocks.current[roomIdRef.current];
+    if (!stock) return;
+    const cost = rerollPrice(floorRef.current.level, stock.rerolls);
     const infCoins = !!cheatsRef.current.CM7;
-    if (p.sold || (!infCoins && coinsRef.current < cost)) return;
-    p.sold = true;
+    if (!infCoins && coinsRef.current < cost) {
+      setShopMsg("Notas insuficientes para Re-roll.");
+      return;
+    }
     if (!infCoins) addCoins(-cost);
-    if (def.id === "heal") setHp((h) => Math.min(h + 1, 99));
-    if (def.id === "maxhp") {
-      setMaxHp((m) => m + 1);
-      setHp((h) => h + 1);
-    }
-    if (def.id === "bpm") setBpm((b) => b + 10);
-    if (def.id === "rare") {
-      const track = rollBlock();
-      const variant = Math.floor(Math.random() * 3) as Variant;
-      giveBlock(track, true, variant, 1);
-      recordBlockCollected(track, true, variant);
-    }
-    playTrack("synth");
-  }, [addCoins, giveBlock, recordBlockCollected]);
+    stock.rerolls += 1;
+    stock.offers = generateShopOffers(floorRef.current.level, relicsRef.current);
+    setShopMsg("Vitrine atualizada!");
+    setShopTick((t) => t + 1);
+    playTrack("hat");
+  }, [addCoins]);
 
   /* ---- sequencer actions: cada bloco dispara seu efeito a partir do personagem ---- */
   const fire = useCallback((trackIndex: number, rare: boolean, variant: Variant = 0) => {
@@ -956,10 +1046,13 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     const f = { x: Math.cos(a), y: Math.sin(a) };
     const r = room();
 
-    /* Piso Amplificador: dobra tamanho e dano dos projeteis */
+    /* Piso Amplificador + Reliquia Pre-Amp + Bateria Overdrive */
     const amp = tileAt(r, cx, cy) === T.AMPLIFIER;
-    const dMul = amp ? 2 : 1;
+    const preampMul = 1 + 0.15 * (relicsRef.current.preamp ?? 0);
+    const odMul = overdriveT.current > 0 ? 1.3 : 1;
+    const dMul = (amp ? 2 : 1) * preampMul * odMul;
     const sMul = amp ? 2 : 1;
+    const capBonus = Math.min(3, relicsRef.current.rhythm_capacitor ?? 0);
     const stepDur = 60 / Math.max(40, bpmRef.current) / 4 / settingsRef.current.gameSpeed;
 
     const shoot = (opts: Partial<Shot> & { vx: number; vy: number }) => {
@@ -1029,7 +1122,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         const dy = len > 0.05 ? mv.y / len : f.y;
         dash.current = { x: dx, y: dy, t: rare ? 0.22 : 0.16 };
         /* Vida fantasma exatamente enquanto o cursor estiver neste bloco */
-        grantGhostHp(rare ? 2 : 1, stepDur);
+        grantGhostHp((rare ? 2 : 1) + capBonus, stepDur);
         if (rare) {
           /* 3 pos-imagens que detonam em pequenos pulsos atras do jogador */
           for (let i = 0; i < 3; i++) {
@@ -1078,7 +1171,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       /* SNARE A = Pulso Slow / A+ = Criopulso | B = Escudo / B+ = Contra-Ataque | C = Marca / C+ = Ressonancia */
       if (variant === 1) {
         /* Vida fantasma exatamente enquanto o cursor estiver neste bloco (quebravel por dano massivo) */
-        grantGhostHp(rare ? 3 : 2, stepDur, rare ? 14 * dMul : 0);
+        grantGhostHp((rare ? 3 : 2) + capBonus, stepDur, rare ? 14 * dMul : 0);
         return;
       }
       if (variant === 2) {
@@ -1295,9 +1388,9 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
 
   /* ---- audio clock ---- */
   useEffect(() => {
-    if (!running || paused || mapOpen || dead || transition) return;
+    if (!running || paused || mapOpen || invOpen || shopOpen || dead || transition) return;
     const ac = getAudio();
-    const effectiveBpm = Math.max(40, bpm + bpmMod);
+    const effectiveBpm = Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0));
     const stepDur = 60 / effectiveBpm / 4 / settings.gameSpeed;
     let next = ac.currentTime + 0.06;
     let step = 0;
@@ -1352,7 +1445,21 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       timers.clear();
       setCurrentStep(-1);
     };
-  }, [running, fire, handleStep, bpm, bpmMod, paused, mapOpen, dead, transition, settings.gameSpeed]);
+  }, [
+    running,
+    fire,
+    handleStep,
+    bpm,
+    bpmMod,
+    overdriveActive,
+    paused,
+    mapOpen,
+    invOpen,
+    shopOpen,
+    dead,
+    transition,
+    settings.gameSpeed,
+  ]);
 
   /* ---- simulation + render ---- */
   useEffect(() => {
@@ -1444,7 +1551,9 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           const boost = Math.min(3.4, len);
           dx = (dx / len) * boost;
           dy = (dy / len) * boost;
-          const moveMul = (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1);
+          const bootsMul = 1 + 0.15 * Math.min(3, relicsRef.current.synth_boots ?? 0);
+          const moveMul =
+            (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1) * bootsMul;
           const half = SIZE / 2 - 3;
           const totalDx = dx * SPEED * moveMul * dt;
           const totalDy = dy * SPEED * moveMul * dt;
@@ -1496,10 +1605,18 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           setMutedBeat(wantMute);
         }
 
-        /* Espinhos: dano rapido (0.2s ao pisar, depois a cada 0.8s) */
+        /* Bateria Overdrive timer */
+        if (overdriveT.current > 0) {
+          overdriveT.current = Math.max(0, overdriveT.current - dt);
+          if (overdriveT.current <= 0) setOverdriveActive(false);
+        }
+
+        const hasSole = (relicsRef.current.insulated_sole ?? 0) > 0;
+
+        /* Espinhos: dano rapido (0.2s ao pisar, ou 0.45s com Sola Isolante) */
         if (under === T.SPIKE) {
           spikeT.current += dt;
-          if (spikeT.current >= 0.2) {
+          if (spikeT.current >= (hasSole ? 0.45 : 0.2)) {
             spikeT.current = -0.6;
             damagePlayer(1);
           }
@@ -1507,16 +1624,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           spikeT.current = 0;
         }
 
-        /* Chao Congelado: slow (-45%) por 5s mesmo apos sair do tile */
-        if (under === T.ICE) chillT.current = 5;
+        /* Chao Congelado: slow (-45%) por 5s (2.5s com Sola Isolante) */
+        if (under === T.ICE) chillT.current = hasSole ? 2.5 : 5;
         else chillT.current = Math.max(0, chillT.current - dt);
 
         /* Chao de Impulso: velocidade (+45%) por 3s mesmo apos sair do tile */
         if (under === T.BOOST) boostT.current = 3;
         else boostT.current = Math.max(0, boostT.current - dt);
 
-        /* Chao Acido: corrosao por 4s (1 de dano a cada 1.2s) */
-        if (under === T.ACID) acidT.current = 4;
+        /* Chao Acido: corrosao por 4s (2s com Sola Isolante) */
+        if (under === T.ACID) acidT.current = hasSole ? 2 : 4;
         if (acidT.current > 0) {
           acidT.current = Math.max(0, acidT.current - dt);
           acidTick.current += dt;
@@ -1567,15 +1684,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         }
       }
 
-      /* pickups (com leve magnetismo para coleta responsiva e contagem exata) */
+      /* pickups (com leve magnetismo; 3x raio com Ima de Notas) */
       if (!frozen) {
         let coinsGained = 0;
+        const magRadius = (relicsRef.current.note_magnet ?? 0) > 0 ? 168 : 56;
         pickups.current = pickups.current.filter((p) => {
           const dx = player.current.x - p.x;
           const dy = player.current.y - p.y;
           const dist = Math.hypot(dx, dy);
-          if (p.kind === "coin" && dist < 56 && dist > 1) {
-            const pull = Math.min(dist, 220 * dt);
+          if (p.kind === "coin" && dist < magRadius && dist > 1) {
+            const pull = Math.min(dist, (magRadius > 100 ? 320 : 220) * dt);
             p.x += (dx / dist) * pull;
             p.y += (dy / dist) * pull;
           }
@@ -1593,18 +1711,19 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         if (coinsGained > 0) addCoins(coinsGained);
       }
 
-      /* shop pedestals */
-      const shopPeds = pedestals.current[r.id] ?? [];
+      /* Loja: abre vitrine ao encostar no balcao */
       if (!frozen) {
-        for (const p of shopPeds) {
-          if (p.sold) continue;
-          const near = Math.hypot(p.x - player.current.x, p.y - player.current.y) < 34;
-          if (near) {
-            const def = SHOP_ITEMS.find((i) => i.id === p.item)!;
-            if (cheatsRef.current.CM7 || coinsRef.current >= itemCost(def, floorRef.current.level))
-              buy(p);
+        if (r.type === "SHOP") {
+          const nearShop = Math.hypot(player.current.x - W / 2, player.current.y - (H / 2 - 20)) < 48;
+          if (nearShop && !shopNear.current) {
+            shopNear.current = true;
+            ensureShopStock(r);
+            setShopMsg(null);
+            setShopOpen(true);
+            setShopTick((t) => t + 1);
           }
-        }
+          if (!nearShop) shopNear.current = false;
+        } else shopNear.current = false;
 
         /* Forja: abre ao encostar no altar (semi-rara) */
         if (r.type === "FORGE") {
@@ -2616,7 +2735,9 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                 setHp((h) => Math.min(h + 1, maxHpRef.current));
               }
             }
-            const n = e.size > 40 ? 12 : 1 + Math.floor(Math.random() * 3);
+            const bonusCoin =
+              (relicsRef.current.note_magnet ?? 0) > 0 && Math.random() < 0.25 ? 1 : 0;
+            const n = (e.size > 40 ? 12 : 1 + Math.floor(Math.random() * 3)) + bonusCoin;
             for (let i = 0; i < n; i++) {
               const spot = safeDropSpot(
                 cur,
@@ -2797,38 +2918,27 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         }
       }
 
-      /* shop: NPC + pedestals */
+      /* loja: balcao interativo */
       if (cur.type === "SHOP") {
+        const sx = W / 2;
+        const sy = H / 2 - 20;
         ctx.save();
-        ctx.shadowBlur = 20;
+        ctx.shadowBlur = 22;
         ctx.shadowColor = "#3dff9e";
+        ctx.strokeStyle = "#3dff9e";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(sx - 28, sy - 18, 56, 36);
+        ctx.globalAlpha = 0.5 + Math.sin(now / 200) * 0.25;
         ctx.fillStyle = "#3dff9e";
-        ctx.fillRect(W / 2 - 14, H / 2 - 110, 28, 34);
-        ctx.restore();
-        ctx.save();
+        ctx.fillRect(sx - 14, sy - 8, 28, 16);
+        ctx.globalAlpha = 1;
         ctx.font = "8px 'Press Start 2P', monospace";
         ctx.textAlign = "center";
         ctx.fillStyle = "#3dff9e";
-        ctx.fillText("LOJA", W / 2, H / 2 - 122);
-        for (const p of shopPeds) {
-          const def = SHOP_ITEMS.find((i) => i.id === p.item)!;
-          ctx.save();
-          ctx.globalAlpha = p.sold ? 0.2 : 1;
-          ctx.shadowBlur = 16;
-          ctx.shadowColor = def.color;
-          ctx.strokeStyle = def.color;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(p.x - 16, p.y - 16, 32, 32);
-          ctx.fillStyle = def.color;
-          ctx.fillRect(p.x - 7, p.y - 7, 14, 14);
-          ctx.restore();
-          ctx.globalAlpha = p.sold ? 0.25 : 1;
-          ctx.fillStyle = def.color;
-          ctx.fillText(p.sold ? "VENDIDO" : def.label.toUpperCase(), p.x, p.y - 26);
-          ctx.fillStyle = "#ffe23d";
-          ctx.fillText(p.sold ? "" : `${itemCost(def, floorRef.current.level)} ♪`, p.x, p.y + 34);
-          ctx.globalAlpha = 1;
-        }
+        ctx.fillText("$ LOJA", sx, sy - 28);
+        ctx.fillStyle = "#ffe23d";
+        ctx.font = "6px 'Press Start 2P', monospace";
+        ctx.fillText("ENCOSTE P/ ABRIR", sx, sy + 32);
         ctx.restore();
       }
 
@@ -3130,7 +3240,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [addCoins, buy, clearRoom, damagePlayer, enterRoom, fire, giveBlock, goToFloor, mounted]);
+  }, [addCoins, clearRoom, damagePlayer, ensureShopStock, enterRoom, fire, giveBlock, goToFloor, mounted]);
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -3168,11 +3278,18 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               NEON DUNGEON
             </h1>
             <p className="mt-2 font-pixel text-[7px] leading-relaxed text-muted-foreground">
-              WASD move · Mouse mira · TAB/Espaço editor · P pausa · Sala {cur?.type ?? "?"} ·{" "}
+              WASD move · Mouse mira · TAB editor · I inv · P pausa · Sala {cur?.type ?? "?"} ·{" "}
               {roomState}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setInvOpen(true)}
+              className="rounded-sm border border-neon-yellow bg-neon-yellow/10 px-3 py-2 font-pixel text-[9px] uppercase text-neon-yellow"
+            >
+              INV ({consumables.length})
+            </button>
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
@@ -3258,7 +3375,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               revealMap={!!cheats.CM2}
               infiniteCoins={!!cheats.CM7}
               onMix={() => setEditorOpen(true)}
-              onInventory={() => setEditorOpen(true)}
+              onInventory={() => setInvOpen(true)}
               onPause={() => setPaused((p) => !p)}
               onConfig={() => setSettingsOpen(true)}
               onOpenMap={() => setMapOpen(true)}
@@ -3292,7 +3409,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         <Sequencer
           pattern={pattern}
           currentStep={currentStep}
-          bpm={Math.max(40, bpm + bpmMod)}
+          bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
           compact={landscapeTouch}
           reversed={reverseBeat}
           muted={mutedBeat}
@@ -3346,7 +3463,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             maxHp={maxHp}
             coins={coins}
             kills={kills}
-            bpm={Math.max(40, bpm + bpmMod)}
+            bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
             notesCount={countNotes(pattern)}
             revealMap={!!cheats.CM2}
             infiniteCoins={!!cheats.CM7}
@@ -3355,7 +3472,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           />
         )}
 
-        {paused && !dead && !editorOpen && !mapOpen && (
+        {paused && !dead && !editorOpen && !mapOpen && !invOpen && !shopOpen && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background/85">
             <p className="font-pixel text-sm uppercase text-neon-purple">Pausado</p>
             <button
@@ -3386,12 +3503,45 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           <SequencerEditor
             pattern={pattern}
             inventory={blockInv}
-            bpm={Math.max(40, bpm + bpmMod)}
+            bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
             currentStep={currentStep}
             infiniteBlocks={!!cheats.CM1}
             onPlace={placeBlock}
             onRemove={removeBlock}
             onClose={() => setEditorOpen(false)}
+          />
+        )}
+
+        {invOpen && !dead && (
+          <InventoryModal
+            consumables={consumables}
+            relics={relics}
+            blocks={blockInv}
+            coins={coins}
+            infiniteCoins={!!cheats.CM7}
+            infiniteBlocks={!!cheats.CM1}
+            onUseConsumable={useConsumable}
+            onRecycleBlock={recycleBlock}
+            onOpenMix={() => {
+              setInvOpen(false);
+              setEditorOpen(true);
+            }}
+            onClose={() => setInvOpen(false)}
+          />
+        )}
+
+        {shopOpen && !dead && shopStocks.current[roomId] && (
+          <ShopModal
+            level={floor.level}
+            coins={coins}
+            consumablesCount={consumables.length}
+            offers={shopStocks.current[roomId]!.offers}
+            rerolls={shopStocks.current[roomId]!.rerolls}
+            message={shopMsg}
+            infiniteCoins={!!cheats.CM7}
+            onBuy={buyShopOffer}
+            onReroll={rerollShop}
+            onClose={() => setShopOpen(false)}
           />
         )}
 
