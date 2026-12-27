@@ -16,6 +16,8 @@ type Props = {
   onInventory: () => void;
   onConfig: () => void;
   layout: ReturnType<typeof useHudLayout>;
+  revealMap?: boolean;
+  infiniteCoins?: boolean;
 };
 
 export function MobileHUD({
@@ -29,6 +31,8 @@ export function MobileHUD({
   onInventory,
   onConfig,
   layout,
+  revealMap = false,
+  infiniteCoins = false,
 }: Props) {
   return (
     <div className="pointer-events-none absolute inset-0 z-30">
@@ -40,7 +44,7 @@ export function MobileHUD({
       )}
       <Draggable id="minimap" editing={editing} layout={layout}>
         <div className="flex items-center gap-1 rounded-md border border-neon-cyan/60 bg-background/40 p-1 opacity-85">
-          <Minimap floor={floor} currentId={roomId} />
+          <Minimap floor={floor} currentId={roomId} revealMap={revealMap} />
           <span className="shrink-0 font-pixel text-[8px] uppercase text-neon-cyan">
             B{floor.level}
           </span>
@@ -62,7 +66,9 @@ export function MobileHUD({
               />
             ))}
           </div>
-          <div className="shrink-0 font-pixel text-[8px] text-neon-yellow">♪ {coins}</div>
+          <div className="shrink-0 font-pixel text-[8px] text-neon-yellow">
+            ♪ {infiniteCoins ? "∞" : coins}
+          </div>
         </div>
       </Draggable>
 

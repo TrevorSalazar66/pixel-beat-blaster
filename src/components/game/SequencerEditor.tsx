@@ -19,6 +19,7 @@ type Props = {
   ) => void;
   onRemove: (trackIndex: number, step: number) => void;
   onClose: () => void;
+  infiniteBlocks?: boolean;
 };
 
 export function SequencerEditor({
@@ -31,6 +32,7 @@ export function SequencerEditor({
   onPlace,
   onRemove,
   onClose,
+  infiniteBlocks = false,
 }: Props) {
   const [sel, setSel] = useState<Sel>(null);
   const [mode, setMode] = useState<Mode>("place");
@@ -46,12 +48,14 @@ export function SequencerEditor({
     if (sel) {
       if (sel.track !== trackId) return;
       onPlace(t, s, sel);
-      const left = sel.rare
-        ? (rareInventory[sel.track] ?? 0)
-        : sel.variant === 0
-          ? (inventory[sel.track] ?? 0)
-          : ((varInventory[sel.track] ?? [0, 0])[sel.variant - 1] ?? 0);
-      if (left - 1 <= 0) setSel(null);
+      if (!infiniteBlocks) {
+        const left = sel.rare
+          ? (rareInventory[sel.track] ?? 0)
+          : sel.variant === 0
+            ? (inventory[sel.track] ?? 0)
+            : ((varInventory[sel.track] ?? [0, 0])[sel.variant - 1] ?? 0);
+        if (left - 1 <= 0) setSel(null);
+      }
     } else if (cell) {
       onRemove(t, s);
     }
@@ -145,11 +149,13 @@ export function SequencerEditor({
               ] as const
             ).map(({ rare, variant }) => {
               const vars = varInventory[track.id] ?? [0, 0];
-              const count = rare
-                ? (rareInventory[track.id] ?? 0)
-                : variant === 0
-                  ? (inventory[track.id] ?? 0)
-                  : (vars[variant - 1] ?? 0);
+              const count = infiniteBlocks
+                ? 999
+                : rare
+                  ? (rareInventory[track.id] ?? 0)
+                  : variant === 0
+                    ? (inventory[track.id] ?? 0)
+                    : (vars[variant - 1] ?? 0);
               if (count <= 0) return null;
               const active =
                 sel?.track === track.id && sel.rare === rare && sel.variant === variant;
@@ -180,12 +186,15 @@ export function SequencerEditor({
                     {VARIANT_TAG[variant]}
                   </span>
                   {rare ? `${track.short}+` : `${track.short}${VARIANT_TAG[variant]}`}
-                  <span className="text-muted-foreground">x{count}</span>
+                  <span className="text-muted-foreground">
+                    {infiniteBlocks ? "∞" : `x${count}`}
+                  </span>
                 </button>
               );
             }),
           )}
-          {TRACKS.every(
+          {!infiniteBlocks &&
+            TRACKS.every(
             (t) =>
               (inventory[t.id] ?? 0) <= 0 &&
               (rareInventory[t.id] ?? 0) <= 0 &&

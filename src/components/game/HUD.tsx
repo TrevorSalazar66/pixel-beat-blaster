@@ -7,9 +7,19 @@ type Props = {
   coins: number;
   floor: Floor;
   roomId: string;
+  revealMap?: boolean;
+  infiniteCoins?: boolean;
 };
 
-export function HUD({ hp, maxHp, coins, floor, roomId }: Props) {
+export function HUD({
+  hp,
+  maxHp,
+  coins,
+  floor,
+  roomId,
+  revealMap = false,
+  infiniteCoins = false,
+}: Props) {
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-between p-3">
       <div className="flex flex-col gap-2">
@@ -28,7 +38,7 @@ export function HUD({ hp, maxHp, coins, floor, roomId }: Props) {
         </div>
         <div className="flex items-center gap-1.5 font-pixel text-[9px] text-neon-yellow drop-shadow-[0_0_8px_rgba(255,226,61,0.7)]">
           <span>♪</span>
-          <span>{coins}</span>
+          <span>{infiniteCoins ? "∞" : coins}</span>
         </div>
       </div>
 
@@ -36,7 +46,7 @@ export function HUD({ hp, maxHp, coins, floor, roomId }: Props) {
         <div className="font-pixel text-[9px] uppercase text-neon-cyan drop-shadow-[0_0_8px_rgba(46,200,255,0.7)]">
           Andar B{floor.level}
         </div>
-        <Minimap floor={floor} currentId={roomId} />
+        <Minimap floor={floor} currentId={roomId} revealMap={revealMap} />
       </div>
     </div>
   );

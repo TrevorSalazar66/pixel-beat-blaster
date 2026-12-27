@@ -10,7 +10,7 @@ type Props = {
   onResetLayout: () => void;
   onClose: () => void;
   cheats?: CheatState;
-  onCheat?: (code: string) => void;
+  onCheat?: (code: string) => string | void;
 };
 
 export function SettingsModal({
@@ -27,20 +27,23 @@ export function SettingsModal({
   const [codeInput, setCodeInput] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const applyCode = () => {
-    const def = findCheat(codeInput);
+  const triggerCode = (raw: string) => {
+    const def = findCheat(raw);
     if (!def) {
       setFeedback("Código inválido");
       return;
     }
-    onCheat?.(def.code);
+    const customMsg = onCheat?.(def.code);
     setFeedback(
-      def.toggle
-        ? `${def.code}: ${cheats[def.code] ? "desligado" : "ligado"}`
-        : `${def.code} aplicado`,
+      customMsg ??
+        (def.toggle
+          ? `${def.code}: ${cheats[def.code] ? "desligado" : "ligado"}`
+          : `${def.code} aplicado`),
     );
     setCodeInput("");
   };
+
+  const applyCode = () => triggerCode(codeInput);
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/92 p-4">
@@ -158,9 +161,11 @@ export function SettingsModal({
               {CHEAT_DEFS.map((d) => {
                 const on = !!cheats[d.code];
                 return (
-                  <div
+                  <button
                     key={d.code}
-                    className="flex items-center justify-between gap-2 border-b border-muted/40 py-1.5"
+                    type="button"
+                    onClick={() => triggerCode(d.code)}
+                    className="flex w-full items-center justify-between gap-2 border-b border-muted/40 py-1.5 text-left hover:bg-neon-cyan/10"
                   >
                     <span className="font-pixel text-[8px] uppercase text-neon-cyan">{d.code}</span>
                     <span className="flex-1 font-pixel text-[7px] leading-relaxed text-muted-foreground">
@@ -177,7 +182,7 @@ export function SettingsModal({
                     >
                       {!d.toggle ? "ação" : on ? "ligado" : "desligado"}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>

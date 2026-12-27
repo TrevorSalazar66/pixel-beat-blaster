@@ -163,7 +163,13 @@ function carveDoors(room: Room) {
   }
 }
 
-export function generateFloor(level: number): Floor {
+export type FloorOptions = {
+  forcedBossId?: string | undefined;
+  enemyMult?: number | undefined;
+  noEnemyCap?: boolean | undefined;
+};
+
+export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
   const target = 5 + level;
   const cells = new Map<string, { x: number; y: number }>();
   let cx = 2;
@@ -242,16 +248,59 @@ export function generateFloor(level: number): Floor {
     paintRhythmFloors(r.tiles, r.type);
     carveDoors(r);
     if (r.type !== "SPAWN" && r.type !== "SHOP" && r.type !== "FORGE")
-      r.enemies = spawnEnemies(r, level);
+      r.enemies = spawnEnemies(r, level, opts);
   }
 
   return { level, rooms, startId, bossId };
 }
 
+export function forceRoomOnFloor(
+  floor: Floor,
+  currentRoomId: string,
+  targetType: "SHOP" | "FORGE",
+): { status: "already_exists" | "created" | "no_candidate"; roomId?: string } {
+  const existing = Object.values(floor.rooms).find((r) => r.type === targetType);
+  if (existing) return { status: "already_exists", roomId: existing.id };
+
+  const protectedTypes: RoomType[] = ["SPAWN", "BOSS", "SHOP", "FORGE"];
+  const candidates = Object.values(floor.rooms).filter(
+    (r) => !protectedTypes.includes(r.type) && r.id !== currentRoomId,
+  );
+  if (!candidates.length) return { status: "no_candidate" };
+
+  candidates.sort((a, b) => {
+    const score = (r: Room) =>
+      (r.state === "UNVISITED" ? 0 : 4) +
+      (r.doors.length === 1 ? 0 : 2) +
+      (r.type === "NORMAL" ? 0 : 1);
+    return score(a) - score(b);
+  });
+
+  const target = candidates[0]!;
+  target.type = targetType;
+  target.state = "UNVISITED";
+  target.enemies = [];
+  target.tiles = emptyTiles();
+  target.pillars = {};
+  target.layout = pickLayout(targetType);
+  applyLayout(target);
+  decorate(target.tiles, targetType);
+  paintRhythmFloors(target.tiles, targetType);
+  carveDoors(target);
+  return { status: "created", roomId: target.id };
+}
+
 let uid = 0;
-export function makeEnemy(defId: string, x: number, y: number, level: number, boss = false): Enemy {
+export function makeEnemy(
+  defId: string,
+  x: number,
+  y: number,
+  level: number,
+  boss = false,
+  enemyMult = 1,
+): Enemy {
   const def = getDef(defId);
-  const hp = scaledHp(def.hpBase, level);
+  const hp = Math.max(1, Math.round(scaledHp(def.hpBase, level) * enemyMult));
   return {
     uid: `e${uid++}`,
     defId: def.id,
@@ -259,8 +308,8 @@ export function makeEnemy(defId: string, x: number, y: number, level: number, bo
     y,
     hp,
     maxHp: hp,
-    damage: scaledDamage(def.damageBase, level),
-    speed: def.speed * 26,
+    damage: Math.max(1, Math.round(scaledDamage(def.damageBase, level) * enemyMult)),
+    speed: def.speed * 26 * enemyMult,
     behavior: def.behavior,
     color: def.color,
     size: boss
@@ -287,12 +336,13 @@ export function makeEnemy(defId: string, x: number, y: number, level: number, bo
     dvx: 0,
     dvy: 0,
     ang: Math.random() * Math.PI * 2,
-    bspeed: 150,
+    bspeed: 150 * enemyMult,
     splits: 0,
   };
 }
 
-export function spawnEnemies(room: Room, level: number): Enemy[] {
+export function spawnEnemies(room: Room, level: number, opts: FloorOptions = {}): Enemy[] {
+  const mult = opts.enemyMult ?? 1;
   const spots: { x: number; y: number }[] = [];
   for (let y = 2; y < ROOM_H - 2; y++)
     for (let x = 2; x < ROOM_W - 2; x++)
@@ -300,13 +350,14 @@ export function spawnEnemies(room: Room, level: number): Enemy[] {
         spots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
 
   if (room.type === "BOSS") {
-    const bossId = BOSS_IDS[Math.floor(Math.random() * BOSS_IDS.length)]!;
+    const bossId = opts.forcedBossId ?? BOSS_IDS[Math.floor(Math.random() * BOSS_IDS.length)]!;
     const boss = makeEnemy(
       bossId,
       (ROOM_W * TILE) / 2,
       (ROOM_H * TILE) / 2 - 40,
       level,
       true,
+      mult,
     );
     if (boss.behavior === "BOSS_BOUNCE_SPLIT") {
       const a = Math.random() * Math.PI * 2;
@@ -316,20 +367,23 @@ export function spawnEnemies(room: Room, level: number): Enemy[] {
     return [boss];
   }
 
-  const n = Math.min(enemyCount(level), spots.length, MAX_ENEMIES_PER_ROOM - 1);
+  const baseCount = enemyCount(level);
+  const n = opts.noEnemyCap
+    ? Math.min(Math.max(baseCount * 2, MAX_ENEMIES_PER_ROOM + 4), spots.length)
+    : Math.min(baseCount, spots.length, MAX_ENEMIES_PER_ROOM - 1);
   const out: Enemy[] = [];
 
   /* Caixa de Som Infectada: estrutura que invoca inimigos ate ser destruida */
   if (room.type === "NORMAL" && Math.random() < 0.3 && spots.length) {
     const s = spots.splice(Math.floor(Math.random() * spots.length), 1)[0]!;
-    out.push(makeEnemy("infected_speaker", s.x, s.y, level));
+    out.push(makeEnemy("infected_speaker", s.x, s.y, level, false, mult));
   }
 
   for (let i = 0; i < n; i++) {
     if (!spots.length) break;
     const s = spots.splice(Math.floor(Math.random() * spots.length), 1)[0]!;
     const id = rollEnemyId(level);
-    out.push(makeEnemy(id, s.x, s.y, level));
+    out.push(makeEnemy(id, s.x, s.y, level, false, mult));
   }
   return out;
 }

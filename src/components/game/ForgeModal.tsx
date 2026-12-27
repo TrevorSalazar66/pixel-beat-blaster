@@ -10,6 +10,8 @@ type Props = {
   message: string | null;
   onForge: (track: TrackId) => void;
   onClose: () => void;
+  infiniteCoins?: boolean;
+  infiniteBlocks?: boolean;
 };
 
 export function ForgeModal({
@@ -20,6 +22,8 @@ export function ForgeModal({
   message,
   onForge,
   onClose,
+  infiniteCoins = false,
+  infiniteBlocks = false,
 }: Props) {
   const fee = forgeFee(level);
   const pct = Math.round(FORGE_VARIANT_CHANCE * 100);
@@ -49,7 +53,7 @@ export function ForgeModal({
         {TRACKS.map((track) => {
           const have = inventory[track.id] ?? 0;
           const vars = varInventory[track.id] ?? [0, 0];
-          const can = have >= FORGE_INPUT && coins >= fee;
+          const can = (infiniteBlocks || have >= FORGE_INPUT) && (infiniteCoins || coins >= fee);
           return (
             <button
               key={track.id}
@@ -65,7 +69,8 @@ export function ForgeModal({
             >
               <span>{track.short}</span>
               <span className="text-muted-foreground">
-                normais x{have} · A x{vars[0]} · B x{vars[1]}
+                normais {infiniteBlocks ? "∞" : `x${have}`} · A {infiniteBlocks ? "∞" : `x${vars[0]}`} · B{" "}
+                {infiniteBlocks ? "∞" : `x${vars[1]}`}
               </span>
               <span className="text-neon-yellow">
                 forjar · {FORGE_INPUT} blocos + {fee} ♪
@@ -78,7 +83,9 @@ export function ForgeModal({
         })}
       </div>
 
-      <div className="font-pixel text-[8px] text-neon-yellow">♪ {coins}</div>
+      <div className="font-pixel text-[8px] text-neon-yellow">
+        ♪ {infiniteCoins ? "∞" : coins}
+      </div>
       {message && <div className="font-pixel text-[8px] text-neon-cyan">{message}</div>}
     </div>
   );

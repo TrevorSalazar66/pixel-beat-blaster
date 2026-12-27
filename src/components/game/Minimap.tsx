@@ -1,6 +1,14 @@
 import { GRID, type Floor } from "./dungeon/generate";
 
-export function Minimap({ floor, currentId }: { floor: Floor; currentId: string }) {
+export function Minimap({
+  floor,
+  currentId,
+  revealMap = false,
+}: {
+  floor: Floor;
+  currentId: string;
+  revealMap?: boolean;
+}) {
   const cells = Array.from({ length: GRID * GRID }, (_, i) => ({
     x: i % GRID,
     y: Math.floor(i / GRID),
@@ -12,8 +20,8 @@ export function Minimap({ floor, currentId }: { floor: Floor; currentId: string 
         const room = floor.rooms[`${x},${y}`];
         const active = room?.id === currentId;
         const visited = !!room && room.state !== "UNVISITED";
-        /* Fog of war: so salas ja visitadas aparecem no minimapa */
-        const known = visited || active;
+        /* Fog of war: so salas ja visitadas aparecem no minimapa (exceto com CM2) */
+        const known = (!!room && revealMap) || visited || active;
         const icon = !known
           ? ""
           : room?.type === "SHOP"

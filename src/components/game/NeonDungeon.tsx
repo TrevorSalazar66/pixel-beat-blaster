@@ -3,7 +3,13 @@ import { getAudio, playDeath, playTrack, setMasterVolume, type TrackId } from "@
 import { TouchControls } from "./mobile/TouchControls";
 import { MobileHUD } from "./mobile/MobileHUD";
 import { SettingsModal } from "./mobile/SettingsModal";
-import { findCheat, type CheatState } from "./dungeon/cheats";
+import {
+  findCheat,
+  getEnemyMultiplier,
+  getForcedBossId,
+  toggleCheatState,
+  type CheatState,
+} from "./dungeon/cheats";
 
 import { DeviceModal } from "./mobile/DeviceModal";
 import { createTouchInput } from "./mobile/types";
@@ -16,12 +22,15 @@ import { STEPS, TRACKS, countNotes, createPattern, type Pattern, type Variant } 
 import { PILLAR_HP, ROOM_H, ROOM_W, TILE, TILE_PROPS, T } from "./dungeon/tiles";
 import {
   dirDelta,
+  forceRoomOnFloor,
   generateFloor,
   key,
   makeEnemy,
   opposite,
+  spawnEnemies,
   type Dir,
   type Floor,
+  type FloorOptions,
   type Room,
 } from "./dungeon/generate";
 import { rollBlock } from "./dungeon/drops";
@@ -231,10 +240,77 @@ export function NeonDungeon() {
   const hudLayout = useHudLayout(orientation);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cheats, setCheats] = useState<CheatState>({});
-  const applyCheat = (code: string) => {
+  const cheatsRef = useRef<CheatState>(cheats);
+  cheatsRef.current = cheats;
+
+  const floorOptsFromCheats = (c: CheatState): FloorOptions => ({
+    forcedBossId: getForcedBossId(c),
+    enemyMult: getEnemyMultiplier(c),
+    noEnemyCap: !!c.CM9,
+  });
+
+  const applyCheat = (code: string): string | void => {
     const def = findCheat(code);
-    if (!def || !def.toggle) return;
-    setCheats((c) => ({ ...c, [def.code]: !c[def.code] }));
+    if (!def) return;
+
+    if (def.code === "CM3" || def.code === "CM4") {
+      const targetType = def.code === "CM3" ? "SHOP" : "FORGE";
+      const res = forceRoomOnFloor(floorRef.current, roomIdRef.current, targetType);
+      bump();
+      if (res.status === "created") {
+        return `${def.code}: ${targetType === "SHOP" ? "Loja" : "Forja"} criada neste andar`;
+      }
+      if (res.status === "already_exists") {
+        return `${def.code}: Este andar já tem ${targetType === "SHOP" ? "loja" : "forja"}`;
+      }
+      return `${def.code}: Nenhuma sala livre disponível`;
+    }
+
+    const prev = cheatsRef.current;
+    const next = toggleCheatState(prev, def.code);
+    cheatsRef.current = next;
+    setCheats(next);
+
+    if (def.code === "CM5-A" || def.code === "CM5-B" || def.code === "CM5-C") {
+      const bossRoom = floorRef.current.rooms[floorRef.current.bossId];
+      if (bossRoom && bossRoom.state === "UNVISITED") {
+        bossRoom.enemies = spawnEnemies(
+          bossRoom,
+          floorRef.current.level,
+          floorOptsFromCheats(next),
+        );
+      }
+    }
+
+    if (def.code === "CM8" || def.code === "CM10") {
+      const oldMult = getEnemyMultiplier(prev);
+      const newMult = getEnemyMultiplier(next);
+      const ratio = newMult / oldMult;
+      if (ratio !== 1) {
+        for (const rm of Object.values(floorRef.current.rooms)) {
+          for (const e of rm.enemies) {
+            e.maxHp = Math.max(1, Math.round(e.maxHp * ratio));
+            e.hp = Math.max(1, Math.min(e.maxHp, Math.round(e.hp * ratio)));
+            e.damage = Math.max(1, Math.round(e.damage * ratio));
+            e.speed = e.speed * ratio;
+            if (e.bspeed !== undefined) e.bspeed = e.bspeed * ratio;
+          }
+        }
+      }
+    }
+
+    if (def.code === "CM9") {
+      const opts = floorOptsFromCheats(next);
+      for (const rm of Object.values(floorRef.current.rooms)) {
+        if (rm.type === "NORMAL" && rm.state === "UNVISITED") {
+          rm.enemies = spawnEnemies(rm, floorRef.current.level, opts);
+        }
+      }
+    }
+
+    if (def.code === "CM2") bump();
+
+    return `${def.code}: ${next[def.code] ? "ligado" : "desligado"}`;
   };
 
   const [hudEditing, setHudEditing] = useState(false);
@@ -322,8 +398,10 @@ export function NeonDungeon() {
   const placeBlock = useCallback(
     (t: number, s: number, block: { track: TrackId; rare: boolean; variant: Variant }) => {
       const prev = patternRef.current[t]?.[s] ?? null;
-      giveBlock(block.track, block.rare, block.variant, -1);
-      if (prev) giveBlock(TRACKS[t]!.id, prev.rare, prev.variant, 1);
+      if (!cheatsRef.current.CM1) {
+        giveBlock(block.track, block.rare, block.variant, -1);
+        if (prev) giveBlock(TRACKS[t]!.id, prev.rare, prev.variant, 1);
+      }
       setPattern((p) =>
         p.map((row, i) =>
           i === t
@@ -339,7 +417,9 @@ export function NeonDungeon() {
     (t: number, s: number) => {
       const prev = patternRef.current[t]?.[s] ?? null;
       if (!prev) return;
-      giveBlock(TRACKS[t]!.id, prev.rare, prev.variant, 1);
+      if (!cheatsRef.current.CM1) {
+        giveBlock(TRACKS[t]!.id, prev.rare, prev.variant, 1);
+      }
       setPattern((p) =>
         p.map((row, i) => (i === t ? row.map((c, j) => (j === s ? null : c)) : row)),
       );
@@ -352,15 +432,19 @@ export function NeonDungeon() {
     (track: TrackId) => {
       const level = floorRef.current.level;
       const fee = forgeFee(level);
-      if (coinsRef.current < fee || (invRef.current[track] ?? 0) < FORGE_INPUT) {
+      const infCoins = !!cheatsRef.current.CM7;
+      const infBlocks = !!cheatsRef.current.CM1;
+      if ((!infCoins && coinsRef.current < fee) || (!infBlocks && (invRef.current[track] ?? 0) < FORGE_INPUT)) {
         setForgeMsg("Blocos ou notas insuficientes.");
         return;
       }
-      setCoins((c) => c - fee);
-      setInventory((inv) => ({
-        ...inv,
-        [track]: Math.max(0, (inv[track] ?? 0) - FORGE_INPUT),
-      }));
+      if (!infCoins) setCoins((c) => c - fee);
+      if (!infBlocks) {
+        setInventory((inv) => ({
+          ...inv,
+          [track]: Math.max(0, (inv[track] ?? 0) - FORGE_INPUT),
+        }));
+      }
       const roll = Math.random();
       const variant: Variant =
         roll < FORGE_VARIANT_CHANCE ? 1 : roll < FORGE_VARIANT_CHANCE * 2 ? 2 : 0;
@@ -477,7 +561,7 @@ export function NeonDungeon() {
   };
 
   const damagePlayer = useCallback((amount: number) => {
-    if (invuln.current > 0 || deadRef.current) return;
+    if (cheatsRef.current.CM6 || invuln.current > 0 || deadRef.current) return;
     invuln.current = 1;
     setHp((h) => {
       const n = Math.max(0, h - amount);
@@ -549,7 +633,7 @@ export function NeonDungeon() {
 
   const goToFloor = useCallback((level: number) => {
     setTransition(`Carregando Andar B${level}...`);
-    const f = generateFloor(level);
+    const f = generateFloor(level, floorOptsFromCheats(cheatsRef.current));
     floorRef.current = f;
     setFloor(f);
     setRoomId(f.startId);
@@ -614,9 +698,10 @@ export function NeonDungeon() {
   const buy = useCallback((p: Pedestal) => {
     const def = SHOP_ITEMS.find((i) => i.id === p.item)!;
     const cost = itemCost(def, floorRef.current.level);
-    if (p.sold || coinsRef.current < cost) return;
+    const infCoins = !!cheatsRef.current.CM7;
+    if (p.sold || (!infCoins && coinsRef.current < cost)) return;
     p.sold = true;
-    setCoins((c) => c - cost);
+    if (!infCoins) setCoins((c) => c - cost);
     if (def.id === "heal") setHp((h) => Math.min(h + 1, 99));
     if (def.id === "maxhp") {
       setMaxHp((m) => m + 1);
@@ -853,7 +938,10 @@ export function NeonDungeon() {
     const alive = r.enemies.filter(
       (e) => e.behavior !== "INFECTED_SPEAKER_SPAWNER" && e.hp > 0,
     ).length;
-    let budget = Math.max(0, Math.min(MAX_ENEMIES_PER_ROOM, SPAWNER_ACTIVE_LIMIT) - alive);
+    const noCap = !!cheatsRef.current.CM9;
+    let budget = noCap
+      ? 999
+      : Math.max(0, Math.min(MAX_ENEMIES_PER_ROOM, SPAWNER_ACTIVE_LIMIT) - alive);
     for (const e of [...r.enemies]) {
       if (e.spawnT > 0 || e.stun > 0) continue;
       e.steps += 1;
@@ -886,10 +974,14 @@ export function NeonDungeon() {
       }
       if (e.behavior === "INFECTED_SPEAKER_SPAWNER" && e.steps % 8 === 0) {
         const spawned = e.spawned ?? 0;
-        if (budget > 0 && spawned < SPAWNER_BUDGET && r.enemies.length < MAX_ENEMIES_PER_ROOM) {
+        if (
+          budget > 0 &&
+          (noCap || (spawned < SPAWNER_BUDGET && r.enemies.length < MAX_ENEMIES_PER_ROOM))
+        ) {
           const def = getDef(rollEnemyId(floorRef.current.level));
           const lvl = floorRef.current.level;
-          const hp = scaledHp(def.hpBase, lvl);
+          const mult = getEnemyMultiplier(cheatsRef.current);
+          const hp = Math.max(1, Math.round(scaledHp(def.hpBase, lvl) * mult));
           const ang = Math.random() * Math.PI * 2;
           const size =
             def.id === "bass_dropper" || def.id === "bass_dropper_quake"
@@ -907,8 +999,8 @@ export function NeonDungeon() {
             y: spot.y,
             hp,
             maxHp: hp,
-            damage: scaledDamage(def.damageBase, lvl),
-            speed: def.speed * 26,
+            damage: Math.max(1, Math.round(scaledDamage(def.damageBase, lvl) * mult)),
+            speed: def.speed * 26 * mult,
             behavior: def.behavior,
             color: def.color,
             size,
@@ -1141,7 +1233,8 @@ export function NeonDungeon() {
           const near = Math.hypot(p.x - player.current.x, p.y - player.current.y) < 34;
           if (near) {
             const def = SHOP_ITEMS.find((i) => i.id === p.item)!;
-            if (coinsRef.current >= itemCost(def, floorRef.current.level)) buy(p);
+            if (cheatsRef.current.CM7 || coinsRef.current >= itemCost(def, floorRef.current.level))
+              buy(p);
           }
         }
 
@@ -1611,7 +1704,7 @@ export function NeonDungeon() {
             damagePlayer(e.damage);
         }
 
-        if (born.length && cur.enemies.length < MAX_ENEMIES_PER_ROOM + 4)
+        if (born.length && (cheatsRef.current.CM9 || cur.enemies.length < MAX_ENEMIES_PER_ROOM + 4))
           cur.enemies.push(...born);
 
         /* shots */
@@ -1857,6 +1950,8 @@ export function NeonDungeon() {
                 spot.x,
                 spot.y,
                 floorRef.current.level,
+                false,
+                getEnemyMultiplier(cheatsRef.current),
               );
               amb.spawnT = 1;
               cur.enemies.push(amb);
@@ -2342,6 +2437,8 @@ export function NeonDungeon() {
               orientation={orientation}
               editing={hudEditing}
               layout={hudLayout}
+              revealMap={!!cheats.CM2}
+              infiniteCoins={!!cheats.CM7}
               onMix={() => setEditorOpen(true)}
               onInventory={() => setEditorOpen(true)}
               onConfig={() => setSettingsOpen(true)}
@@ -2359,7 +2456,15 @@ export function NeonDungeon() {
             )}
           </>
         ) : (
-          <HUD hp={hp} maxHp={maxHp} coins={coins} floor={floor} roomId={roomId} />
+          <HUD
+            hp={hp}
+            maxHp={maxHp}
+            coins={coins}
+            floor={floor}
+            roomId={roomId}
+            revealMap={!!cheats.CM2}
+            infiniteCoins={!!cheats.CM7}
+          />
         )}
         <Sequencer pattern={pattern} currentStep={currentStep} bpm={bpm} />
 
@@ -2416,6 +2521,7 @@ export function NeonDungeon() {
             varInventory={varInventory}
             bpm={bpm}
             currentStep={currentStep}
+            infiniteBlocks={!!cheats.CM1}
             onPlace={placeBlock}
             onRemove={removeBlock}
             onClose={() => setEditorOpen(false)}
@@ -2429,6 +2535,8 @@ export function NeonDungeon() {
             inventory={inventory}
             varInventory={varInventory}
             message={forgeMsg}
+            infiniteCoins={!!cheats.CM7}
+            infiniteBlocks={!!cheats.CM1}
             onForge={forge}
             onClose={() => setForgeOpen(false)}
           />
