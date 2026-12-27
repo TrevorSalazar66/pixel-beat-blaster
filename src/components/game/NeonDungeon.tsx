@@ -1318,13 +1318,30 @@ export function NeonDungeon() {
     let last = performance.now();
 
     const loop = (now: number) => {
-      const rawDt = Math.min((now - last) / 1000, 0.05) * settingsRef.current.gameSpeed;
+      try {
+      const rawDt = Math.min(Math.max(0, (now - last) / 1000), 0.05) * settingsRef.current.gameSpeed;
       last = now;
       const frozen = frozenRef.current;
       const dt = frozen ? 0 : rawDt;
       const r = room();
+      if (!r) return;
       const touch = touchRef.current;
       const ti = touchInput.current;
+
+      /* Auto-recuperacao caso coordenadas fiquem invalidas ou fora da arena */
+      if (
+        !Number.isFinite(player.current.x) ||
+        !Number.isFinite(player.current.y) ||
+        player.current.x < 0 ||
+        player.current.x > W ||
+        player.current.y < 0 ||
+        player.current.y > H
+      ) {
+        player.current = safeDropSpot(r, W / 2, H / 2);
+        dash.current = { x: 0, y: 0, t: 0 };
+      }
+      if (!Number.isFinite(aimAngle.current)) aimAngle.current = 0;
+      if (!Number.isFinite(aimVel.current)) aimVel.current = 0;
 
       /* aim: mouse (desktop) or right analog stick (touch), with rotational inertia */
       {
@@ -1377,23 +1394,35 @@ export function NeonDungeon() {
       }
       if (dx || dy) {
         const len = Math.hypot(dx, dy);
-        const boost = Math.min(3.4, len);
-        dx = (dx / len) * boost;
-        dy = (dy / len) * boost;
-        const moveMul = (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1);
-        const half = SIZE / 2 - 3;
-        const nx = player.current.x + dx * SPEED * moveMul * dt;
-        const ny = player.current.y + dy * SPEED * moveMul * dt;
-        if (
-          !solidFor(r, nx + Math.sign(dx) * half, player.current.y + half * 0.6) &&
-          !solidFor(r, nx + Math.sign(dx) * half, player.current.y - half * 0.6)
-        )
-          player.current.x = nx;
-        if (
-          !solidFor(r, player.current.x + half * 0.6, ny + Math.sign(dy) * half) &&
-          !solidFor(r, player.current.x - half * 0.6, ny + Math.sign(dy) * half)
-        )
-          player.current.y = ny;
+        if (len > 0.0001) {
+          const boost = Math.min(3.4, len);
+          dx = (dx / len) * boost;
+          dy = (dy / len) * boost;
+          const moveMul = (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1);
+          const half = SIZE / 2 - 3;
+          const totalDx = dx * SPEED * moveMul * dt;
+          const totalDy = dy * SPEED * moveMul * dt;
+          /* Sub-steps de no maximo 6px: impede atravessar paredes/fossos durante o Dash */
+          const subSteps = Math.max(1, Math.ceil(Math.hypot(totalDx, totalDy) / 6));
+          const stepX = totalDx / subSteps;
+          const stepY = totalDy / subSteps;
+          for (let i = 0; i < subSteps; i++) {
+            const nx = Math.min(Math.max(player.current.x + stepX, half), W - half);
+            if (
+              !solidFor(r, nx + Math.sign(stepX) * half, player.current.y + half * 0.6) &&
+              !solidFor(r, nx + Math.sign(stepX) * half, player.current.y - half * 0.6)
+            ) {
+              player.current.x = nx;
+            }
+            const ny = Math.min(Math.max(player.current.y + stepY, half), H - half);
+            if (
+              !solidFor(r, player.current.x + half * 0.6, ny + Math.sign(stepY) * half) &&
+              !solidFor(r, player.current.x - half * 0.6, ny + Math.sign(stepY) * half)
+            ) {
+              player.current.y = ny;
+            }
+          }
+        }
       }
 
       if (!frozen) {
@@ -1456,7 +1485,6 @@ export function NeonDungeon() {
         /* portal (com breve protecao apos derrota do boss para nao teleportar antes dos drops) */
         if (under === T.PORTAL && performance.now() >= portalReadyAt.current) {
           goToFloor(floorRef.current.level + 1);
-          raf = requestAnimationFrame(loop);
           return;
         }
 
@@ -1480,13 +1508,13 @@ export function NeonDungeon() {
                 x: back === "WEST" ? TILE * 1.6 : back === "EAST" ? W - TILE * 1.6 : W / 2,
                 y: back === "NORTH" ? TILE * 1.6 : back === "SOUTH" ? H - TILE * 1.6 : H / 2,
               };
+              dash.current = { x: 0, y: 0, t: 0 };
               shots.current = [];
               pools.current = [];
               beams.current = [];
               blasts.current = [];
               pickups.current = roomPickups.current[nid] ?? [];
               enterRoom(nextRoom);
-              raf = requestAnimationFrame(loop);
               return;
             }
           }
@@ -3046,12 +3074,15 @@ export function NeonDungeon() {
         ctx.globalAlpha = 1;
       }
       ctx.restore();
-
-      raf = requestAnimationFrame(loop);
+      } catch (err) {
+        console.error("[NeonDungeon loop]", err);
+      } finally {
+        raf = requestAnimationFrame(loop);
+      }
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [buy, clearRoom, damagePlayer, enterRoom, fire, goToFloor, mounted]);
+  }, [addCoins, buy, clearRoom, damagePlayer, enterRoom, fire, giveBlock, goToFloor, mounted]);
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

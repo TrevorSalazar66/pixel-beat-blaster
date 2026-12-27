@@ -122,8 +122,9 @@ export function MobileHUD({
               />
             ))}
           </div>
-          <div className="font-pixel text-[8px] text-neon-yellow drop-shadow-[0_0_6px_rgba(255,226,61,0.5)]">
-            ♪ {infiniteCoins ? "∞" : coins}
+          <div className="flex items-center gap-1 whitespace-nowrap font-pixel text-[9px] text-[#ffe23d] drop-shadow-[0_0_6px_rgba(255,226,61,0.6)]">
+            <span>♪</span>
+            <span>{infiniteCoins ? "∞" : coins}</span>
           </div>
         </div>
       </Draggable>
