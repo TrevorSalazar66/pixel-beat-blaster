@@ -287,15 +287,20 @@ export const getDef = (id: string) => ENEMY_DEFS.find((e) => e.id === id) ?? ENE
 export const scaledHp = (base: number, floor: number) =>
   Math.round(base * (1 + (floor - 1) * 0.16));
 
+/** Vida maxima garantida do jogador ao entrar no andar (3 inicial + 1 a cada 5 andares vencidos). */
+export const guaranteedMaxHp = (floor: number) => 3 + Math.floor(Math.max(0, floor - 1) / 5);
+
 /**
- * Escalamento de dano com teto anti-hitkill:
- * - B1–B4 (player tem 3 HP): dano maximo 2 (nunca hitkill)
- * - B5–B14 (player ganha +1 HP a cada 5 andares): dano maximo 2
- * - B15+ (Big Boss e ciclos avancados): dano maximo 3 (player ja tem 6+ HP)
+ * Escalamento de dano sincronizado com +1 HP Max garantido a cada 5 andares:
+ * - B1–B5 (3 HP): comuns 1, elites/semi-boss/boss B5 max 2 (nunca hitkill)
+ * - B6–B10 (4 HP): comuns 1, elites/semi-boss/boss B10 max 2
+ * - B11–B15 (5 HP): comuns 2, elites/Big Boss B15 max 3
+ * - B16+ (6+ HP): sobe +1 a cada 10 andares, sempre com teto (HP garantido - 2)
  */
 export const scaledDamage = (base: number, floor: number) => {
-  const cap = floor >= 15 ? 3 : 2;
-  const bonus = floor >= 10 ? 1 : 0;
+  const gHp = guaranteedMaxHp(floor);
+  const cap = gHp <= 3 ? 2 : gHp - 2;
+  const bonus = Math.floor(Math.max(0, floor - 1) / 10);
   return Math.min(cap, Math.max(1, base + bonus));
 };
 /** Limite duro de inimigos vivos por sala. */
