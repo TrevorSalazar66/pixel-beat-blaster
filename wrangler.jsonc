@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "neon-dungeon",
+  "compatibility_date": "2026-12-27",
+  "pages_build_output_dir": ".output/public",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "neon-dungeon-db",
+      "database_id": "3c2feba6-6ad1-4107-8eb4-56cf6ed3d15e"
+    }
+  ]
+}

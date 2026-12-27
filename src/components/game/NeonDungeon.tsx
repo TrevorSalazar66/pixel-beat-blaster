@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAudio, playDeath, playTrack, setMasterVolume, type TrackId } from "@/lib/chiptune";
+import type { RunSubmission } from "@/lib/api";
 import { TouchControls } from "./mobile/TouchControls";
 import { MobileHUD } from "./mobile/MobileHUD";
 import { SettingsModal } from "./mobile/SettingsModal";
@@ -238,7 +239,12 @@ type Pedestal = { x: number; y: number; item: ShopItemId; sold: boolean };
 
 const emptyBlockInv = (): BlockInventory => ({});
 
-export function NeonDungeon() {
+type NeonDungeonProps = {
+  onRunFinish?: (run: RunSubmission) => void;
+  onExitToHub?: () => void;
+};
+
+export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pattern, setPattern] = useState<Pattern>(createPattern);
   const [currentStep, setCurrentStep] = useState(-1);
@@ -289,6 +295,7 @@ export function NeonDungeon() {
   const applyCheat = (code: string): string | void => {
     const def = findCheat(code);
     if (!def) return;
+    runCheatedRef.current = true;
 
     if (def.code === "CM3" || def.code === "CM4") {
       const targetType = def.code === "CM3" ? "SHOP" : "FORGE";
@@ -409,9 +416,37 @@ export function NeonDungeon() {
   const pedestals = useRef<Record<string, Pedestal[]>>({});
 
   const addCoins = useCallback((delta: number) => {
+    if (delta > 0) runCoinsRef.current += delta;
     const next = Math.max(0, coinsRef.current + delta);
     coinsRef.current = next;
     setCoins(next);
+  }, []);
+  const runCoinsRef = useRef(0);
+  const runKillsRef = useRef(0);
+  const runBlocksTotalRef = useRef(0);
+  const runBlocksByKeyRef = useRef<Record<string, number>>({});
+  const runCheatedRef = useRef(false);
+  const runSubmittedRef = useRef(false);
+  const onRunFinishRef = useRef(onRunFinish);
+  onRunFinishRef.current = onRunFinish;
+
+  const recordBlockCollected = useCallback((track: TrackId, rare: boolean, variant: Variant) => {
+    const k = blockKey(track, variant, rare);
+    runBlocksTotalRef.current += 1;
+    runBlocksByKeyRef.current[k] = (runBlocksByKeyRef.current[k] ?? 0) + 1;
+  }, []);
+
+  const flushRunStats = useCallback(() => {
+    if (runSubmittedRef.current) return;
+    runSubmittedRef.current = true;
+    onRunFinishRef.current?.({
+      coins: runCoinsRef.current,
+      kills: runKillsRef.current,
+      floor: floorRef.current.level,
+      blocksTotal: runBlocksTotalRef.current,
+      blocksByKey: { ...runBlocksByKeyRef.current },
+      cheated: runCheatedRef.current,
+    });
   }, []);
   const pools = useRef<Pool[]>([]);
   const beams = useRef<Beam[]>([]);
@@ -512,6 +547,7 @@ export function NeonDungeon() {
         variant = 2;
       }
       giveBlock(track, rare, variant, 1);
+      recordBlockCollected(track, rare, variant);
       const tag = blockTag(variant, rare);
       setForgeMsg(
         rare
@@ -676,6 +712,7 @@ export function NeonDungeon() {
         deadRef.current = true;
         glitch.current = 1;
         playDeath();
+        flushRunStats();
       }
       return n;
     });
@@ -852,6 +889,12 @@ export function NeonDungeon() {
     setRewardBanner(null);
     floorsSinceShop.current = 0;
     floorsSinceForge.current = 0;
+    runCoinsRef.current = 0;
+    runKillsRef.current = 0;
+    runBlocksTotalRef.current = 0;
+    runBlocksByKeyRef.current = {};
+    runCheatedRef.current = Object.values(cheatsRef.current).some(Boolean);
+    runSubmittedRef.current = false;
     goToFloor(1);
   }, [goToFloor]);
 
@@ -898,9 +941,10 @@ export function NeonDungeon() {
       const track = rollBlock();
       const variant = Math.floor(Math.random() * 3) as Variant;
       giveBlock(track, true, variant, 1);
+      recordBlockCollected(track, true, variant);
     }
     playTrack("synth");
-  }, [addCoins, giveBlock]);
+  }, [addCoins, giveBlock, recordBlockCollected]);
 
   /* ---- sequencer actions: cada bloco dispara seu efeito a partir do personagem ---- */
   const fire = useCallback((trackIndex: number, rare: boolean, variant: Variant = 0) => {
@@ -1539,6 +1583,7 @@ export function NeonDungeon() {
             if (p.kind === "coin") coinsGained += 1;
             else if (p.track) {
               giveBlock(p.track, false, 0, 1);
+              recordBlockCollected(p.track, false, 0);
               playTrack(p.track);
             }
             return false;
@@ -2581,6 +2626,7 @@ export function NeonDungeon() {
               pickups.current.push({ x: spot.x, y: spot.y, kind: "coin", color: "#ffe23d" });
             }
           }
+          runKillsRef.current += dying.length;
           setKills((v) => v + dying.length);
           cur.enemies = cur.enemies.filter((e) => e.hp > 0);
           if (cur.enemies.length === 0 && cur.state === "COMBAT") {
@@ -3148,6 +3194,20 @@ export function NeonDungeon() {
             >
               {running ? "Parar" : "Tocar"}
             </button>
+            {onExitToHub && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (runKillsRef.current > 0 || runCoinsRef.current > 0 || floorRef.current.level > 1) {
+                    flushRunStats();
+                  }
+                  onExitToHub();
+                }}
+                className="rounded-sm border border-neon-yellow/60 bg-neon-yellow/10 px-3 py-2 font-pixel text-[9px] uppercase text-neon-yellow"
+              >
+                Hub
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -3305,6 +3365,20 @@ export function NeonDungeon() {
             >
               Retomar
             </button>
+            {onExitToHub && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (runKillsRef.current > 0 || runCoinsRef.current > 0 || floorRef.current.level > 1) {
+                    flushRunStats();
+                  }
+                  onExitToHub();
+                }}
+                className="rounded-sm border border-neon-yellow px-4 py-2 font-pixel text-[8px] uppercase text-neon-yellow"
+              >
+                Voltar ao Hub / Rankings
+              </button>
+            )}
           </div>
         )}
 
@@ -3347,13 +3421,24 @@ export function NeonDungeon() {
                 Música criada: {bpm} BPM · {countNotes(pattern)} notas
               </span>
             </div>
-            <button
-              type="button"
-              onClick={restart}
-              className="rounded-sm border border-neon-red bg-neon-red/10 px-5 py-2.5 font-pixel text-[10px] uppercase text-neon-red"
-            >
-              Reiniciar Run
-            </button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={restart}
+                className="rounded-sm border border-neon-red bg-neon-red/10 px-5 py-2.5 font-pixel text-[10px] uppercase text-neon-red"
+              >
+                Reiniciar Run
+              </button>
+              {onExitToHub && (
+                <button
+                  type="button"
+                  onClick={onExitToHub}
+                  className="rounded-sm border border-neon-cyan bg-neon-cyan/10 px-4 py-2.5 font-pixel text-[9px] uppercase text-neon-cyan"
+                >
+                  Hub / Rankings
+                </button>
+              )}
+            </div>
           </div>
         )}
 
