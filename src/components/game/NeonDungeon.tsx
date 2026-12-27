@@ -274,6 +274,8 @@ export function NeonDungeon() {
   const hudLayout = useHudLayout(orientation);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const autoFsTried = useRef(false);
   const [cheats, setCheats] = useState<CheatState>({});
   const cheatsRef = useRef<CheatState>(cheats);
   cheatsRef.current = cheats;
@@ -1198,11 +1200,43 @@ export function NeonDungeon() {
     }
   }, []);
 
-  /* ---- desbloqueia Web Audio no primeiro toque/clique/tecla ---- */
+  const toggleFullscreen = useCallback(() => {
+    const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => Promise<void> };
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+    const active = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (active) {
+      void (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.())?.catch(() => {});
+    } else {
+      void (el.requestFullscreen?.({ navigationUI: "hide" }) ?? el.webkitRequestFullscreen?.())?.catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element };
+      setIsFullscreen(!!(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", syncFs);
+    document.addEventListener("webkitfullscreenchange", syncFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFs);
+      document.removeEventListener("webkitfullscreenchange", syncFs);
+    };
+  }, []);
+
+  /* ---- desbloqueia Web Audio e tenta tela cheia no primeiro toque no celular ---- */
   useEffect(() => {
     const unlock = () => {
       const ac = getAudio();
       if (ac.state === "suspended") void ac.resume();
+      if (touchRef.current && !autoFsTried.current) {
+        autoFsTried.current = true;
+        const doc = document as Document & { webkitFullscreenElement?: Element };
+        const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+        if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+          void (el.requestFullscreen?.({ navigationUI: "hide" }) ?? el.webkitRequestFullscreen?.())?.catch(() => {});
+        }
+      }
     };
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("touchstart", unlock, { passive: true });
@@ -3089,7 +3123,7 @@ export function NeonDungeon() {
         className={`relative overflow-hidden ${
           touch
             ? portraitTouch
-              ? "flex flex-1 flex-col items-center justify-start pt-[20dvh]"
+              ? "flex flex-1 flex-col items-center justify-start pt-[16dvh]"
               : "flex flex-1 items-center justify-center"
             : "rounded-lg border border-neon-magenta/40 shadow-neon-magenta"
         }`}
@@ -3103,7 +3137,7 @@ export function NeonDungeon() {
           className={
             touch
               ? portraitTouch
-                ? "block aspect-video w-full max-h-[46dvh] object-contain [image-rendering:pixelated]"
+                ? "block aspect-video w-full max-h-[52dvh] object-contain [image-rendering:pixelated]"
                 : "block h-full w-full object-contain [image-rendering:pixelated]"
               : "block w-full [image-rendering:pixelated]"
           }
@@ -3126,6 +3160,7 @@ export function NeonDungeon() {
               orientation={orientation}
               editing={hudEditing}
               paused={paused}
+              isFullscreen={isFullscreen}
               layout={hudLayout}
               revealMap={!!cheats.CM2}
               infiniteCoins={!!cheats.CM7}
@@ -3134,6 +3169,7 @@ export function NeonDungeon() {
               onPause={() => setPaused((p) => !p)}
               onConfig={() => setSettingsOpen(true)}
               onOpenMap={() => setMapOpen(true)}
+              onToggleFullscreen={toggleFullscreen}
             />
             {hudEditing && (
               <div className="absolute inset-x-0 bottom-3 z-40 flex justify-center">

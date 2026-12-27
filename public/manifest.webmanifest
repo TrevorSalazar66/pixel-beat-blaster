@@ -1,0 +1,17 @@
+{
+  "name": "Neon Dungeon",
+  "short_name": "Neon Dungeon",
+  "description": "Roguelike rítmico pixel art com sequenciador chiptune de 16 passos",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#0d0f18",
+  "theme_color": "#0d0f18",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

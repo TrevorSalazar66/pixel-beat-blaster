@@ -14,11 +14,13 @@ type Props = {
   orientation: Orientation;
   editing: boolean;
   paused?: boolean;
+  isFullscreen?: boolean;
   onMix: () => void;
   onInventory: () => void;
   onPause: () => void;
   onConfig: () => void;
   onOpenMap: () => void;
+  onToggleFullscreen: () => void;
   layout: ReturnType<typeof useHudLayout>;
   revealMap?: boolean;
   infiniteCoins?: boolean;
@@ -34,11 +36,13 @@ export function MobileHUD({
   orientation,
   editing,
   paused = false,
+  isFullscreen = false,
   onMix,
   onInventory,
   onPause,
   onConfig,
   onOpenMap,
+  onToggleFullscreen,
   layout,
   revealMap = false,
   infiniteCoins = false,
@@ -67,6 +71,12 @@ export function MobileHUD({
               label={paused ? "▶" : "❚❚"}
               color="#ff3df0"
               onClick={onPause}
+              editing={editing}
+            />
+            <MenuButton
+              label={isFullscreen ? "✕⛶" : "⛶"}
+              color="#3dff9e"
+              onClick={onToggleFullscreen}
               editing={editing}
             />
           </div>
