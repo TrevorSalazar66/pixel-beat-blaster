@@ -35,7 +35,7 @@ export function MapModal({
     y: Math.floor(i / GRID),
   }));
 
-  const allRooms = Object.values(floor.rooms);
+  const allRooms = Object.values(floor.rooms).filter((r) => !r.secretHidden || revealMap);
   const visitedCount = allRooms.filter((r) => r.state !== "UNVISITED").length;
   const clearedCount = allRooms.filter((r) => r.state === "CLEARED").length;
   const activeCheats = Object.entries(cheats)
@@ -75,7 +75,8 @@ export function MapModal({
               const active = room?.id === currentId;
               const visited = !!room && room.state !== "UNVISITED";
               const cleared = !!room && room.state === "CLEARED";
-              const known = (!!room && revealMap) || visited || active;
+              const hiddenSecret = !!room?.secretHidden && !revealMap;
+              const known = !hiddenSecret && ((!!room && revealMap) || visited || active);
 
               const icon = !known
                 ? ""
@@ -87,12 +88,16 @@ export function MapModal({
                       ? "☠"
                       : room?.type === "SPAWN"
                         ? "★"
-                        : room?.type === "REWARD"
-                          ? "✦"
-                          : "";
+                        : room?.type === "CHALLENGE"
+                          ? "⚔"
+                          : room?.type === "SECRET"
+                            ? "?"
+                            : room?.type === "REWARD"
+                              ? "✦"
+                              : "";
 
               const hasDoor = (dir: "NORTH" | "SOUTH" | "EAST" | "WEST") =>
-                known && !!room?.doors.some((d) => d.direction === dir);
+                known && !!room?.doors.some((d) => d.direction === dir && (!d.secret || revealMap));
 
               return (
                 <div key={`${x},${y}`} className="relative flex h-11 w-11 items-center justify-center sm:h-12 sm:w-12">
@@ -119,10 +124,12 @@ export function MapModal({
                         ? "transparent"
                         : active
                           ? "#2ec8ff"
-                          : room?.type === "BOSS"
+                          : room?.type === "BOSS" || room?.type === "CHALLENGE"
                             ? "#ff2e5b"
-                            : room?.type === "SHOP" || room?.type === "FORGE"
-                              ? "#ffe23d"
+                            : room?.type === "SECRET"
+                              ? "#b14dff"
+                              : room?.type === "SHOP" || room?.type === "FORGE"
+                                ? "#ffe23d"
                               : cleared
                                 ? "#2ec8ff66"
                                 : "#ffffff33",
@@ -135,10 +142,12 @@ export function MapModal({
                             : "#8b93a826",
                       color: active
                         ? "#2ec8ff"
-                        : room?.type === "BOSS"
+                        : room?.type === "BOSS" || room?.type === "CHALLENGE"
                           ? "#ff2e5b"
-                          : room?.type === "SHOP" || room?.type === "FORGE"
-                            ? "#ffe23d"
+                          : room?.type === "SECRET"
+                            ? "#b14dff"
+                            : room?.type === "SHOP" || room?.type === "FORGE"
+                              ? "#ffe23d"
                             : "#cbd5e1",
                       boxShadow: active ? "0 0 14px #2ec8ff88" : "none",
                     }}
@@ -154,8 +163,9 @@ export function MapModal({
             <span>★ Início</span>
             <span className="text-neon-yellow">$ Loja</span>
             <span className="text-neon-yellow">⚒ Forja</span>
+            <span className="text-neon-red">⚔ Desafio</span>
+            <span className="text-neon-purple">? Secreta</span>
             <span className="text-neon-red">☠ Boss</span>
-            <span>✦ Bônus</span>
           </div>
         </div>
 

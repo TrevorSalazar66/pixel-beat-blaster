@@ -19,6 +19,7 @@ export const T = {
   MUTE: 13,
   BOOST: 14,
   REVERSE: 15,
+  SECRET_WALL: 16,
 } as const;
 
 export type TileId = (typeof T)[keyof typeof T];
@@ -98,10 +99,19 @@ export const TILE_PROPS: Record<number, TileProps> = {
     blocksShots: false,
     color: "#26122c",
   },
+  [T.SECRET_WALL]: {
+    id: T.SECRET_WALL,
+    name: "Parede Rachada",
+    solid: true,
+    blocksShots: true,
+    color: "#212b48",
+  },
 };
 
 /** Pilares destrutiveis comecam com esta vida. */
 export const PILLAR_HP = 12;
+/** Dano acumulado para quebrar uma parede rachada de sala secreta. */
+export const SECRET_WALL_HP = 18;
 
 export const DOOR_COLS = [6, 7];
 export const DOOR_ROWS = [4, 5];

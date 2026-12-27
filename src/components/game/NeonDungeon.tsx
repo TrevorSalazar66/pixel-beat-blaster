@@ -32,14 +32,16 @@ import {
   type Pattern,
   type Variant,
 } from "./tracks";
-import { PILLAR_HP, ROOM_H, ROOM_W, TILE, TILE_PROPS, T } from "./dungeon/tiles";
+import { PILLAR_HP, ROOM_H, ROOM_W, SECRET_WALL_HP, TILE, TILE_PROPS, T } from "./dungeon/tiles";
 import {
   dirDelta,
   forceRoomOnFloor,
   generateFloor,
   key,
   makeEnemy,
+  openSecretPassage,
   opposite,
+  spawnEliteWave,
   spawnEnemies,
   type Dir,
   type Floor,
@@ -58,12 +60,18 @@ import {
   scaledHp,
   type Enemy,
 } from "./dungeon/enemies";
-import { FORGE_INPUT, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
+import { FORGE_INPUT, FORGE_PLUS_CHANCE, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
 import {
+  CONSUMABLE_DEFS,
   MAX_CONSUMABLES,
+  RELIC_DEFS,
   generateShopOffers,
+  getConsumable,
+  getRelic,
   recycleValue,
   rerollPrice,
+  sellBlockValue,
+  sellConsumableValue,
   type ConsumableId,
   type RelicId,
   type ShopOffer,
@@ -238,7 +246,15 @@ type Beam = {
   /** rotacao angular em rad/s (Synth B+) */
   rotSpeed?: number;
 };
-type Pickup = { x: number; y: number; kind: "block" | "coin"; track?: TrackId; color: string };
+type Pickup = {
+  x: number;
+  y: number;
+  kind: "block" | "coin";
+  track?: TrackId;
+  variant?: Variant;
+  rare?: boolean;
+  color: string;
+};
 
 const emptyBlockInv = (): BlockInventory => ({});
 
@@ -554,12 +570,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       const roll = Math.random();
       let variant: Variant = 0;
       let rare = false;
-      if (roll < 0.08) {
+      if (roll < FORGE_PLUS_CHANCE) {
         rare = true;
         variant = (Math.floor(Math.random() * 3) as Variant);
-      } else if (roll < 0.08 + FORGE_VARIANT_CHANCE) {
+      } else if (roll < FORGE_PLUS_CHANCE + FORGE_VARIANT_CHANCE) {
         variant = 1;
-      } else if (roll < 0.08 + FORGE_VARIANT_CHANCE * 2) {
+      } else if (roll < FORGE_PLUS_CHANCE + FORGE_VARIANT_CHANCE * 2) {
         variant = 2;
       }
       giveBlock(track, rare, variant, 1);
@@ -677,6 +693,34 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const hitPillar = (r: Room, px: number, py: number, dmg: number) => {
     const tx = Math.floor(px / TILE);
     const ty = Math.floor(py / TILE);
+    if (r.tiles[ty]?.[tx] === T.SECRET_WALL) {
+      const dir: Dir =
+        ty === 0 ? "NORTH" : ty === ROOM_H - 1 ? "SOUTH" : tx === 0 ? "WEST" : "EAST";
+      if (!r.secretWalls) r.secretWalls = {};
+      const left = (r.secretWalls[dir] ?? SECRET_WALL_HP) - dmg;
+      if (left <= 0) {
+        const opened = openSecretPassage(floorRef.current, r, dir);
+        if (opened) {
+          blasts.current.push({
+            x: px,
+            y: py,
+            t: 0,
+            hit: new Set(),
+            color: "#b14dff",
+            dmg: 0,
+            speed: 220,
+            maxT: 0.4,
+          });
+          playTrack("synth");
+          setRewardBanner("PASSAGEM SECRETA ABERTA!");
+          window.setTimeout(() => setRewardBanner(null), 2400);
+          bump();
+        }
+      } else {
+        r.secretWalls[dir] = left;
+      }
+      return true;
+    }
     if (r.tiles[ty]?.[tx] !== T.PILLAR) return false;
     const k = `${tx},${ty}`;
     const left = (r.pillars[k] ?? PILLAR_HP) - dmg;
@@ -686,6 +730,28 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     } else r.pillars[k] = left;
     return true;
   };
+
+  /** Concede uma reliquia passiva aleatoria disponivel (usado em Desafio e Sala Secreta). */
+  const grantRandomRelic = useCallback((allowHeart = true): string => {
+    const avail = RELIC_DEFS.filter((r) => {
+      if (r.rare && !allowHeart) return false;
+      const count = relicsRef.current[r.id] ?? 0;
+      if (!r.stackable && count > 0) return false;
+      if (r.maxStacks && count >= r.maxStacks) return false;
+      return true;
+    });
+    const pick = avail.length > 0 ? avail[Math.floor(Math.random() * avail.length)]! : getRelic("preamp");
+    setRelics((prev) => {
+      const next = { ...prev, [pick.id]: (prev[pick.id] ?? 0) + 1 };
+      relicsRef.current = next;
+      return next;
+    });
+    if (pick.id === "synth_heart") {
+      setMaxHp((m) => m + 1);
+      setHp((h) => h + 1);
+    }
+    return pick.name;
+  }, []);
 
   const grantGhostHp = useCallback((amount: number, dur: number, counterDmg = 0) => {
     const next = Math.max(ghostHpRef.current, amount);
@@ -745,8 +811,38 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     }
 
     const canDrop =
-      dropReward && (r.type === "NORMAL" || r.type === "REWARD" || r.type === "BOSS");
-    if (canDrop) {
+      dropReward &&
+      (r.type === "NORMAL" || r.type === "REWARD" || r.type === "BOSS" || r.type === "CHALLENGE");
+    if (canDrop && r.type === "CHALLENGE") {
+      const relName = grantRandomRelic(true);
+      const t1 = rollBlock();
+      const tr1 = TRACKS.find((x) => x.id === t1)!;
+      const isPlus1 = Math.random() < 0.45;
+      const var1: Variant = isPlus1
+        ? (Math.floor(Math.random() * 3) as Variant)
+        : Math.random() < 0.5
+          ? 1
+          : 2;
+      const t2 = rollBlock();
+      const tr2 = TRACKS.find((x) => x.id === t2)!;
+      const sp1 = safeDropSpot(r, W / 2 - 40, H / 2);
+      const sp2 = safeDropSpot(r, W / 2 + 40, H / 2);
+      pickups.current.push(
+        { x: sp1.x, y: sp1.y, kind: "block", track: t1, variant: var1, rare: isPlus1, color: isPlus1 ? "#ffffff" : tr1.color },
+        { x: sp2.x, y: sp2.y, kind: "block", track: t2, variant: 0, rare: false, color: tr2.color },
+      );
+      const goldN = 10 + Math.floor(Math.random() * 7);
+      for (let i = 0; i < goldN; i++) {
+        const sp = safeDropSpot(r, W / 2 + (Math.random() - 0.5) * 160, H / 2 + (Math.random() - 0.5) * 100);
+        pickups.current.push({ x: sp.x, y: sp.y, kind: "coin", color: "#ffe23d" });
+      }
+      setRewardBanner(`DESAFIO VENCIDO! Relíquia: ${relName} · +2 Blocos · +${goldN} ♪`);
+      window.setTimeout(() => setRewardBanner(null), 3500);
+    } else if (dropReward && r.type === "SECRET" && r.secretTrap) {
+      const relName = grantRandomRelic(true);
+      setRewardBanner(`ARMADILHA VENCIDA! Relíquia bônus: ${relName}`);
+      window.setTimeout(() => setRewardBanner(null), 3200);
+    } else if (canDrop) {
       const tier = floorRef.current.portalTier;
       const n =
         r.type === "BOSS" ? (tier === "BIGBOSS" ? 4 : tier === "BOSS" ? 3 : 2) : 1;
@@ -799,7 +895,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     }
     setRoomState("CLEARED");
     bump();
-  }, [giveBlock]);
+  }, [giveBlock, grantRandomRelic]);
 
   const ensureShopStock = useCallback((r: Room) => {
     if (r.type !== "SHOP" || shopStocks.current[r.id]) return;
@@ -812,13 +908,102 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const enterRoom = useCallback(
     (r: Room) => {
       ensureShopStock(r);
+      if (r.type === "SECRET") {
+        r.secretHidden = false;
+        if (!r.rewardTaken) {
+          r.rewardTaken = true;
+          if (r.secretTrap) {
+            /* Sala Armadilha: loot ja disponivel no chao + inimigos de elite / boss */
+            const goldN = 10 + Math.floor(Math.random() * 7);
+            for (let i = 0; i < goldN; i++) {
+              const sp = safeDropSpot(
+                r,
+                W / 2 + (Math.random() - 0.5) * 260,
+                H / 2 + (Math.random() - 0.5) * 180,
+              );
+              pickups.current.push({ x: sp.x, y: sp.y, kind: "coin", color: "#ffe23d" });
+            }
+            for (let i = 0; i < 2; i++) {
+              const trId = rollBlock();
+              const tr = TRACKS.find((x) => x.id === trId)!;
+              const isPlus = i === 0 && Math.random() < 0.5;
+              const v: Variant = isPlus
+                ? (Math.floor(Math.random() * 3) as Variant)
+                : Math.random() < 0.5
+                  ? 1
+                  : 2;
+              const sp = safeDropSpot(r, W / 2 + (i === 0 ? -50 : 50), H / 2);
+              pickups.current.push({
+                x: sp.x,
+                y: sp.y,
+                kind: "block",
+                track: trId,
+                variant: v,
+                rare: isPlus,
+                color: isPlus ? "#ffffff" : tr.color,
+              });
+            }
+            setRewardBanner("SALA ARMADILHA! Colete o saque e sobreviva!");
+            window.setTimeout(() => setRewardBanner(null), 3000);
+          } else {
+            /* Tesouro Secreto pacifico */
+            const notes: string[] = [];
+            const trId = rollBlock();
+            const tr = TRACKS.find((x) => x.id === trId)!;
+            const isPlus = Math.random() < 0.5;
+            const v: Variant = isPlus
+              ? (Math.floor(Math.random() * 3) as Variant)
+              : Math.random() < 0.5
+                ? 1
+                : 2;
+            const spB = safeDropSpot(r, W / 2, H / 2);
+            pickups.current.push({
+              x: spB.x,
+              y: spB.y,
+              kind: "block",
+              track: trId,
+              variant: v,
+              rare: isPlus,
+              color: isPlus ? "#ffffff" : tr.color,
+            });
+            notes.push(`Bloco ${tr.short} ${blockTag(v, isPlus)}`);
+
+            const goldN = 8 + Math.floor(Math.random() * 7);
+            for (let i = 0; i < goldN; i++) {
+              const sp = safeDropSpot(
+                r,
+                W / 2 + (Math.random() - 0.5) * 180,
+                H / 2 + (Math.random() - 0.5) * 120,
+              );
+              pickups.current.push({ x: sp.x, y: sp.y, kind: "coin", color: "#ffe23d" });
+            }
+
+            const cons = CONSUMABLE_DEFS[Math.floor(Math.random() * CONSUMABLE_DEFS.length)]!;
+            setConsumables((prev) => {
+              if (prev.length < MAX_CONSUMABLES) {
+                notes.push(cons.name);
+                return [...prev, cons.id];
+              }
+              addCoins(10);
+              notes.push("+10 ♪");
+              return prev;
+            });
+
+            if (Math.random() < 0.2) {
+              notes.push(`Relíquia: ${grantRandomRelic(false)}`);
+            }
+            setRewardBanner(`SALA SECRETA! ${notes.join(" · ")}`);
+            window.setTimeout(() => setRewardBanner(null), 3200);
+          }
+        }
+      }
       if (r.state === "UNVISITED") {
         if (r.enemies.length > 0) {
           r.state = "COMBAT";
           r.doors.forEach((d) => (d.locked = true));
           setRoomState("COMBAT");
         } else {
-          /* Salas pacificas (SHOP, FORGE, SPAWN) nao dropam bloco de recompensa */
+          /* Salas pacificas (SHOP, FORGE, SPAWN, SECRET tesouro, CHALLENGE antes do altar) */
           clearRoom(r, false);
         }
       } else {
@@ -826,7 +1011,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       }
       bump();
     },
-    [clearRoom, ensureShopStock],
+    [addCoins, clearRoom, ensureShopStock, grantRandomRelic],
   );
 
   const goToFloor = useCallback((level: number) => {
@@ -1035,6 +1220,32 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     setShopTick((t) => t + 1);
     playTrack("hat");
   }, [addCoins]);
+
+  const sellShopConsumable = useCallback(
+    (index: number) => {
+      const id = consumables[index];
+      if (!id) return;
+      const val = sellConsumableValue(id, floorRef.current.level);
+      setConsumables((prev) => prev.filter((_, i) => i !== index));
+      addCoins(val);
+      setShopMsg(`Vendido ${getConsumable(id).name} (+${val} ♪)`);
+      playTrack("hat");
+    },
+    [addCoins, consumables],
+  );
+
+  const sellShopBlock = useCallback(
+    (track: TrackId, variant: Variant, rare: boolean) => {
+      if (cheatsRef.current.CM1) return;
+      if (getBlockCount(blockInvRef.current, track, variant, rare) <= 0) return;
+      const val = sellBlockValue(variant, rare);
+      giveBlock(track, rare, variant, -1);
+      addCoins(val);
+      setShopMsg(`Vendido ${track.toUpperCase()} ${blockTag(variant, rare)} (+${val} ♪)`);
+      playTrack("hat");
+    },
+    [addCoins, giveBlock],
+  );
 
   /* ---- sequencer actions: cada bloco dispara seu efeito a partir do personagem ---- */
   const fire = useCallback((trackIndex: number, rare: boolean, variant: Variant = 0) => {
@@ -1700,8 +1911,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           if (Math.hypot(player.current.x - p.x, player.current.y - p.y) < 28) {
             if (p.kind === "coin") coinsGained += 1;
             else if (p.track) {
-              giveBlock(p.track, false, 0, 1);
-              recordBlockCollected(p.track, false, 0);
+              const bRare = p.rare ?? false;
+              const bVar = p.variant ?? 0;
+              giveBlock(p.track, bRare, bVar, 1);
+              recordBlockCollected(p.track, bRare, bVar);
               playTrack(p.track);
             }
             return false;
@@ -1735,6 +1948,29 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           }
           if (!near2) forgeNear.current = false;
         } else forgeNear.current = false;
+
+        /* Sala de Desafio: encostar no altar inicia 2 ondas de Elites */
+        if (r.type === "CHALLENGE" && (r.challengeWave ?? 0) === 0) {
+          const nearChal =
+            Math.hypot(player.current.x - W / 2, player.current.y - (H / 2 - 20)) < 44;
+          if (nearChal) {
+            r.challengeWave = 1;
+            r.state = "COMBAT";
+            r.doors.forEach((d) => (d.locked = true));
+            setRoomState("COMBAT");
+            const count = 3 + Math.min(2, Math.floor(floorRef.current.level / 4));
+            r.enemies = spawnEliteWave(
+              r,
+              floorRef.current.level,
+              count,
+              getEnemyMultiplier(cheatsRef.current),
+              0,
+            );
+            setRewardBanner("DESAFIO ELITE — ONDA 1/2!");
+            window.setTimeout(() => setRewardBanner(null), 2200);
+            playTrack("kick");
+          }
+        }
       }
 
       /* enemies */
@@ -2506,11 +2742,11 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               }
               s.x -= s.vx * dt;
               s.y -= s.vy * dt;
-              if (!s.hostile) hitPillar(cur, s.x, s.y, s.dmg);
+              if (!s.hostile) hitPillar(cur, s.x, s.y, s.explode ? s.dmg + 20 : s.dmg);
               s.hit = new Set<string>();
               return true;
             }
-            if (!s.hostile) hitPillar(cur, s.x, s.y, s.dmg);
+            if (!s.hostile) hitPillar(cur, s.x, s.y, s.explode ? s.dmg + 20 : s.dmg);
             if (s.explode) {
               blasts.current.push({
                 x: s.x,
@@ -2751,8 +2987,23 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           setKills((v) => v + dying.length);
           cur.enemies = cur.enemies.filter((e) => e.hp > 0);
           if (cur.enemies.length === 0 && cur.state === "COMBAT") {
-            /* 25% de chance de emboscada pentagonal ao limpar a sala */
-            if (cur.type === "NORMAL" && !cur.ambushed && Math.random() < AMBUSH_CHANCE) {
+            if (cur.type === "CHALLENGE" && cur.challengeWave === 1) {
+              cur.challengeWave = 2;
+              const count = 4 + Math.min(2, Math.floor(floorRef.current.level / 3));
+              cur.enemies = spawnEliteWave(
+                cur,
+                floorRef.current.level,
+                count,
+                getEnemyMultiplier(cheatsRef.current),
+                0,
+              );
+              setRewardBanner("DESAFIO ELITE — ONDA 2/2!");
+              window.setTimeout(() => setRewardBanner(null), 2200);
+              playTrack("snare");
+            } else if (cur.type === "CHALLENGE" && cur.challengeWave === 2) {
+              cur.challengeWave = 3;
+              clearRoom(cur, true);
+            } else if (cur.type === "NORMAL" && !cur.ambushed && Math.random() < AMBUSH_CHANCE) {
               cur.ambushed = true;
               const ang = Math.random() * Math.PI * 2;
               const spot = safeDropSpot(
@@ -2804,6 +3055,26 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             ctx.shadowBlur = 8;
             ctx.shadowColor = "#2ec8ff";
             ctx.strokeRect(px + 2.5, py + 2.5, TILE - 5, TILE - 5);
+            ctx.restore();
+          } else if (id === T.SECRET_WALL) {
+            ctx.save();
+            ctx.strokeStyle = "rgba(46,200,255,0.5)";
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = "#2ec8ff";
+            ctx.strokeRect(px + 2.5, py + 2.5, TILE - 5, TILE - 5);
+            /* Rachaduras sutis em neon roxo/ciano indicando passagem secreta */
+            ctx.globalAlpha = 0.4 + Math.sin(now / 320) * 0.25;
+            ctx.strokeStyle = "#b14dff";
+            ctx.shadowColor = "#b14dff";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(px + 8, py + 8);
+            ctx.lineTo(px + 18, py + 19);
+            ctx.lineTo(px + 13, py + 28);
+            ctx.lineTo(px + 30, py + 32);
+            ctx.moveTo(px + 18, py + 19);
+            ctx.lineTo(px + 31, py + 12);
+            ctx.stroke();
             ctx.restore();
           } else if (id === T.ROCK) {
             ctx.save();
@@ -2959,6 +3230,30 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         ctx.font = "8px 'Press Start 2P', monospace";
         ctx.textAlign = "center";
         ctx.fillText("FORJA", ax, ay - 28);
+        ctx.restore();
+      }
+
+      /* sala de desafio: altar opcional de ondas elite */
+      if (cur.type === "CHALLENGE" && (cur.challengeWave ?? 0) === 0) {
+        const ax = W / 2;
+        const ay = H / 2 - 20;
+        ctx.save();
+        ctx.shadowBlur = 24;
+        ctx.shadowColor = "#ff2e5b";
+        ctx.strokeStyle = "#ff2e5b";
+        ctx.lineWidth = 3;
+        drawShape(ctx, "diamond", ax, ay, 22, now / 900, "stroke");
+        ctx.globalAlpha = 0.55 + Math.sin(now / 180) * 0.3;
+        ctx.fillStyle = "#ffe23d";
+        drawShape(ctx, "diamond", ax, ay, 11, -now / 900, "fill");
+        ctx.globalAlpha = 1;
+        ctx.font = "8px 'Press Start 2P', monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ff2e5b";
+        ctx.fillText("⚔ DESAFIO ELITE", ax, ay - 32);
+        ctx.fillStyle = "#ffe23d";
+        ctx.font = "6px 'Press Start 2P', monospace";
+        ctx.fillText("ENCOSTE P/ INICIAR (2 ONDAS)", ax, ay + 36);
         ctx.restore();
       }
 
@@ -3534,13 +3829,17 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           <ShopModal
             level={floor.level}
             coins={coins}
-            consumablesCount={consumables.length}
+            consumables={consumables}
+            blocks={blockInv}
             offers={shopStocks.current[roomId]!.offers}
             rerolls={shopStocks.current[roomId]!.rerolls}
             message={shopMsg}
             infiniteCoins={!!cheats.CM7}
+            infiniteBlocks={!!cheats.CM1}
             onBuy={buyShopOffer}
             onReroll={rerollShop}
+            onSellConsumable={sellShopConsumable}
+            onSellBlock={sellShopBlock}
             onClose={() => setShopOpen(false)}
           />
         )}

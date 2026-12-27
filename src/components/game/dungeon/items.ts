@@ -144,6 +144,13 @@ export const rerollPrice = (level: number, rerolls: number) =>
 export const recycleValue = (variant: Variant, rare: boolean) =>
   rare ? 12 : variant === 0 ? 3 : 6;
 
+/** Valor de venda na loja (abaixo do preco de mercado). */
+export const sellConsumableValue = (id: ConsumableId, level: number) =>
+  Math.max(4, Math.round(scaledPrice(getConsumable(id).cost, level) * 0.45));
+
+export const sellBlockValue = (variant: Variant, rare: boolean) =>
+  rare ? 10 : variant === 0 ? 2 : 5;
+
 export type ShopOffer =
   | {
       uid: string;

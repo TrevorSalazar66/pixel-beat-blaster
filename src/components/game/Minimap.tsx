@@ -20,8 +20,9 @@ export function Minimap({
         const room = floor.rooms[`${x},${y}`];
         const active = room?.id === currentId;
         const visited = !!room && room.state !== "UNVISITED";
-        /* Fog of war: so salas ja visitadas aparecem no minimapa (exceto com CM2) */
-        const known = (!!room && revealMap) || visited || active;
+        /* Fog of war: salas secretas nao aparecem ate serem abertas (exceto CM2) */
+        const hiddenSecret = !!room?.secretHidden && !revealMap;
+        const known = !hiddenSecret && ((!!room && revealMap) || visited || active);
         const icon = !known
           ? ""
           : room?.type === "SHOP"
@@ -30,7 +31,11 @@ export function Minimap({
               ? "⚒"
               : room?.type === "BOSS"
                 ? "☠"
-                : "";
+                : room?.type === "CHALLENGE"
+                  ? "⚔"
+                  : room?.type === "SECRET"
+                    ? "?"
+                    : "";
         return (
           <div
             key={`${x},${y}`}

@@ -1,9 +1,10 @@
-import { DOOR_COLS, DOOR_ROWS, PILLAR_HP, ROOM_H, ROOM_W, T } from "./tiles";
+import { DOOR_COLS, DOOR_ROWS, PILLAR_HP, ROOM_H, ROOM_W, SECRET_WALL_HP, T, TILE } from "./tiles";
 import {
   BIG_BOSS_ID,
   BOSS_IDS,
   MAX_ENEMIES_PER_ROOM,
   SEMI_BOSS_IDS,
+  VARIANT_ENEMY_IDS,
   enemyCount,
   getDef,
   rollEnemyId,
@@ -11,14 +12,21 @@ import {
   scaledHp,
   type Enemy,
 } from "./enemies";
-import { TILE } from "./tiles";
 
 export type Dir = "NORTH" | "SOUTH" | "EAST" | "WEST";
-export type RoomType = "SPAWN" | "NORMAL" | "SHOP" | "REWARD" | "BOSS" | "FORGE";
+export type RoomType =
+  | "SPAWN"
+  | "NORMAL"
+  | "SHOP"
+  | "REWARD"
+  | "BOSS"
+  | "FORGE"
+  | "SECRET"
+  | "CHALLENGE";
 export type RoomState = "UNVISITED" | "COMBAT" | "CLEARED";
 export type RoomLayout = "STANDARD" | "L_SHAPE" | "T_SHAPE" | "ISLAND" | "PILLARS";
 
-export type Door = { direction: Dir; locked: boolean };
+export type Door = { direction: Dir; locked: boolean; secret?: boolean };
 
 export type Room = {
   id: string;
@@ -35,6 +43,14 @@ export type Room = {
   pillars: Record<string, number>;
   /** emboscada pentagonal ja sorteada nesta sala */
   ambushed?: boolean;
+  /** sala secreta oculta no mapa ate a parede rachada ser quebrada */
+  secretHidden?: boolean;
+  /** sala secreta armadilha (cheia de tiles ruins, elites/boss e loot pronto no chao) */
+  secretTrap?: boolean;
+  /** vida restante das paredes rachadas desta sala por direcao */
+  secretWalls?: Partial<Record<Dir, number>>;
+  /** progresso da sala de desafio: 0=altar, 1=onda 1, 2=onda 2, 3=concluida */
+  challengeWave?: number;
 };
 
 export type PortalTier = "SEMIBOSS" | "BOSS" | "BIGBOSS";
@@ -90,8 +106,9 @@ function protectedCell(x: number, y: number) {
 const LAYOUT_POOL: RoomLayout[] = ["STANDARD", "L_SHAPE", "T_SHAPE", "ISLAND", "PILLARS"];
 
 export const pickLayout = (type: RoomType): RoomLayout => {
-  if (type === "SHOP" || type === "SPAWN" || type === "FORGE") return "STANDARD";
-  if (type === "BOSS") return Math.random() < 0.5 ? "PILLARS" : "STANDARD";
+  if (type === "SHOP" || type === "SPAWN" || type === "FORGE" || type === "SECRET")
+    return "STANDARD";
+  if (type === "BOSS" || type === "CHALLENGE") return Math.random() < 0.5 ? "PILLARS" : "STANDARD";
   return LAYOUT_POOL[Math.floor(Math.random() * LAYOUT_POOL.length)]!;
 };
 
@@ -133,8 +150,22 @@ function applyLayout(room: Room) {
 }
 
 /** Perigos ambientais e pisos ritmicos. */
-function decorate(tiles: number[][], type: RoomType) {
+function decorate(tiles: number[][], type: RoomType, secretTrap = false) {
   if (type === "SHOP" || type === "SPAWN" || type === "FORGE") return;
+  if (type === "SECRET" && !secretTrap) return;
+  if (type === "SECRET" && secretTrap) {
+    const badTiles = [T.SPIKE, T.ICE, T.ACID, T.MUTE, T.REVERSE, T.CHASM];
+    for (let y = 1; y < ROOM_H - 1; y++) {
+      for (let x = 1; x < ROOM_W - 1; x++) {
+        if (protectedCell(x, y)) continue;
+        if (tiles[y]![x] !== T.FLOOR) continue;
+        if (Math.random() < 0.28) {
+          tiles[y]![x] = badTiles[Math.floor(Math.random() * badTiles.length)]!;
+        }
+      }
+    }
+    return;
+  }
   const density = type === "BOSS" ? 0.05 : 0.11;
   for (let y = 1; y < ROOM_H - 1; y++) {
     for (let x = 1; x < ROOM_W - 1; x++) {
@@ -149,7 +180,7 @@ function decorate(tiles: number[][], type: RoomType) {
 
 /** Plataformas de BPM, pisos de efeito e armadilhas ambientais em manchas 2x2. */
 function paintRhythmFloors(tiles: number[][], type: RoomType) {
-  if (type === "SHOP" || type === "SPAWN" || type === "FORGE") return;
+  if (type === "SHOP" || type === "SPAWN" || type === "FORGE" || type === "SECRET") return;
   const pool: number[] = [
     T.BPM_UP,
     T.BPM_DOWN,
@@ -179,11 +210,40 @@ function paintRhythmFloors(tiles: number[][], type: RoomType) {
 function carveDoors(room: Room) {
   for (const d of room.doors) {
     const t = room.tiles;
-    if (d.direction === "NORTH") for (const c of DOOR_COLS) t[0]![c] = T.DOOR;
-    if (d.direction === "SOUTH") for (const c of DOOR_COLS) t[ROOM_H - 1]![c] = T.DOOR;
-    if (d.direction === "WEST") for (const r of DOOR_ROWS) t[r]![0] = T.DOOR;
-    if (d.direction === "EAST") for (const r of DOOR_ROWS) t[r]![ROOM_W - 1] = T.DOOR;
+    const tileId = d.secret ? T.SECRET_WALL : T.DOOR;
+    if (d.direction === "NORTH") for (const c of DOOR_COLS) t[0]![c] = tileId;
+    if (d.direction === "SOUTH") for (const c of DOOR_COLS) t[ROOM_H - 1]![c] = tileId;
+    if (d.direction === "WEST") for (const r of DOOR_ROWS) t[r]![0] = tileId;
+    if (d.direction === "EAST") for (const r of DOOR_ROWS) t[r]![ROOM_W - 1] = tileId;
   }
+}
+
+/** Quebra uma parede rachada ligando roomA na direcao dir a sala secreta vizinha. */
+export function openSecretPassage(floor: Floor, roomA: Room, dir: Dir): Room | null {
+  const doorA = roomA.doors.find((d) => d.direction === dir && d.secret);
+  if (!doorA) return null;
+  doorA.secret = false;
+  if (roomA.secretWalls) delete roomA.secretWalls[dir];
+  const setWall = (r: Room, d: Dir) => {
+    if (d === "NORTH") for (const c of DOOR_COLS) r.tiles[0]![c] = T.DOOR;
+    if (d === "SOUTH") for (const c of DOOR_COLS) r.tiles[ROOM_H - 1]![c] = T.DOOR;
+    if (d === "WEST") for (const row of DOOR_ROWS) r.tiles[row]![0] = T.DOOR;
+    if (d === "EAST") for (const row of DOOR_ROWS) r.tiles[row]![ROOM_W - 1] = T.DOOR;
+  };
+  setWall(roomA, dir);
+
+  const dd = dirDelta(dir);
+  const nid = key(roomA.gridX + dd.dx, roomA.gridY + dd.dy);
+  const roomB = floor.rooms[nid];
+  if (!roomB) return null;
+  const back = opposite(dir);
+  const doorB = roomB.doors.find((d) => d.direction === back);
+  if (doorB) doorB.secret = false;
+  if (roomB.secretWalls) delete roomB.secretWalls[back];
+  setWall(roomB, back);
+  roomA.secretHidden = false;
+  roomB.secretHidden = false;
+  return roomB;
 }
 
 export type FloorOptions = {
@@ -309,19 +369,90 @@ export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
     hasForge = true;
     idx++;
   }
+  /* Sala de Elite / Desafio (75% nos impares, 100% nos pares) */
+  if (candidates[idx] && (level % 2 === 0 || Math.random() < 0.75)) {
+    candidates[idx]!.type = "CHALLENGE";
+    candidates[idx]!.challengeWave = 0;
+    idx++;
+  }
   if (candidates[idx] && Math.random() < 0.65) {
     candidates[idx]!.type = "REWARD";
     idx++;
   }
 
+  /* Sala Secreta oculta (70% nos impares, 100% nos pares), adjacente a 1-2 salas (nunca Boss) */
+  if (level % 2 === 0 || Math.random() < 0.7) {
+    const secretSpots: { x: number; y: number; neighbors: { room: Room; dir: Dir }[] }[] = [];
+    for (let sy = 0; sy < GRID; sy++) {
+      for (let sx = 0; sx < GRID; sx++) {
+        if (rooms[key(sx, sy)]) continue;
+        const adj: { room: Room; dir: Dir }[] = [];
+        let touchesBoss = false;
+        for (const d of DIRS) {
+          const nb = rooms[key(sx + d.dx, sy + d.dy)];
+          if (!nb) continue;
+          if (nb.type === "BOSS") {
+            touchesBoss = true;
+            break;
+          }
+          adj.push({ room: nb, dir: d.dir });
+        }
+        if (!touchesBoss && adj.length >= 1) {
+          secretSpots.push({ x: sx, y: sy, neighbors: adj });
+        }
+      }
+    }
+    if (secretSpots.length > 0) {
+      secretSpots.sort((a, b) => b.neighbors.length - a.neighbors.length);
+      const top = secretSpots.slice(0, Math.min(3, secretSpots.length));
+      const chosen = top[Math.floor(Math.random() * top.length)]!;
+      const links = chosen.neighbors.slice(0, 2);
+      const sid = key(chosen.x, chosen.y);
+      const isTrap = Math.random() < 0.35;
+      const secretRoom: Room = {
+        id: sid,
+        gridX: chosen.x,
+        gridY: chosen.y,
+        type: "SECRET",
+        state: "UNVISITED",
+        tiles: emptyTiles(),
+        enemies: [],
+        doors: links.map((l) => ({ direction: l.dir, locked: false, secret: true })),
+        rewardTaken: false,
+        layout: "STANDARD",
+        pillars: {},
+        secretHidden: true,
+        secretTrap: isTrap,
+        secretWalls: {},
+      };
+      for (const l of links) {
+        const back = opposite(l.dir);
+        l.room.doors.push({ direction: back, locked: false, secret: true });
+        if (!l.room.secretWalls) l.room.secretWalls = {};
+        l.room.secretWalls[back] = SECRET_WALL_HP;
+      }
+      rooms[sid] = secretRoom;
+    }
+  }
+
   for (const r of Object.values(rooms)) {
     r.layout = pickLayout(r.type);
     applyLayout(r);
-    decorate(r.tiles, r.type);
+    decorate(r.tiles, r.type, !!r.secretTrap);
     paintRhythmFloors(r.tiles, r.type);
     carveDoors(r);
-    if (r.type !== "SPAWN" && r.type !== "SHOP" && r.type !== "FORGE")
+    if (r.type === "SECRET" && r.secretTrap) {
+      const eliteCount = 2 + Math.min(2, Math.floor(level / 3));
+      r.enemies = spawnEliteWave(r, level, eliteCount, opts.enemyMult ?? 1, 0.25);
+    } else if (
+      r.type !== "SPAWN" &&
+      r.type !== "SHOP" &&
+      r.type !== "FORGE" &&
+      r.type !== "SECRET" &&
+      r.type !== "CHALLENGE"
+    ) {
       r.enemies = spawnEnemies(r, level, opts);
+    }
   }
 
   return { level, rooms, startId, bossId, portalTier, hasShop, hasForge };
@@ -335,7 +466,7 @@ export function forceRoomOnFloor(
   const existing = Object.values(floor.rooms).find((r) => r.type === targetType);
   if (existing) return { status: "already_exists", roomId: existing.id };
 
-  const protectedTypes: RoomType[] = ["SPAWN", "BOSS", "SHOP", "FORGE"];
+  const protectedTypes: RoomType[] = ["SPAWN", "BOSS", "SHOP", "FORGE", "SECRET", "CHALLENGE"];
   const candidates = Object.values(floor.rooms).filter(
     (r) => !protectedTypes.includes(r.type) && r.id !== currentRoomId,
   );
@@ -416,6 +547,59 @@ export function makeEnemy(
     bspeed: 150 * enemyMult,
     splits: 0,
   };
+}
+
+/** Gera uma onda de inimigos Elite (usada em Salas de Desafio e Salas Secretas Armadilha). */
+export function spawnEliteWave(
+  room: Room,
+  level: number,
+  count: number,
+  enemyMult = 1,
+  bossChance = 0,
+): Enemy[] {
+  const spots: { x: number; y: number }[] = [];
+  for (let y = 2; y < ROOM_H - 2; y++) {
+    for (let x = 2; x < ROOM_W - 2; x++) {
+      const id = room.tiles[y]![x]!;
+      if (id !== T.WALL && id !== T.ROCK && id !== T.CHASM && id !== T.PILLAR) {
+        spots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
+      }
+    }
+  }
+  const out: Enemy[] = [];
+  for (let i = 0; i < count; i++) {
+    if (!spots.length) break;
+    const s = spots.splice(Math.floor(Math.random() * spots.length), 1)[0]!;
+    const id = VARIANT_ENEMY_IDS[Math.floor(Math.random() * VARIANT_ENEMY_IDS.length)]!;
+    const e = makeEnemy(id, s.x, s.y, level, false, enemyMult);
+    e.maxHp = Math.round(e.maxHp * 1.35);
+    e.hp = e.maxHp;
+    e.speed = e.speed * 1.08;
+    e.spawnT = 0.7;
+    out.push(e);
+  }
+  if (bossChance > 0 && Math.random() < bossChance) {
+    const useFullBoss = level >= 4 && Math.random() < 0.4;
+    const bossId = useFullBoss
+      ? BOSS_IDS[Math.floor(Math.random() * BOSS_IDS.length)]!
+      : SEMI_BOSS_IDS[Math.floor(Math.random() * SEMI_BOSS_IDS.length)]!;
+    const b = makeEnemy(
+      bossId,
+      (ROOM_W * TILE) / 2,
+      (ROOM_H * TILE) / 2 - 20,
+      level,
+      true,
+      enemyMult,
+    );
+    b.spawnT = 0.8;
+    if (b.behavior === "BOSS_BOUNCE_SPLIT") {
+      const a = Math.random() * Math.PI * 2;
+      b.dvx = Math.cos(a);
+      b.dvy = Math.sin(a);
+    }
+    out.push(b);
+  }
+  return out;
 }
 
 export function spawnEnemies(room: Room, level: number, opts: FloorOptions = {}): Enemy[] {

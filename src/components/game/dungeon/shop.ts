@@ -24,5 +24,7 @@ export const FORGE_FEE_BASE = 12;
 export const forgeFee = (level: number) => FORGE_FEE_BASE * Math.max(1, level);
 /** Blocos normais iguais consumidos por tentativa. */
 export const FORGE_INPUT = 2;
-/** Chance de sair variacao A e de sair variacao B. */
-export const FORGE_VARIANT_CHANCE = 0.15;
+/** Chance de sair variacao B e de sair variacao C (20% cada = 40% variacoes). */
+export const FORGE_VARIANT_CHANCE = 0.2;
+/** Chance de sair versao Plus (+) na forja. */
+export const FORGE_PLUS_CHANCE = 0.1;

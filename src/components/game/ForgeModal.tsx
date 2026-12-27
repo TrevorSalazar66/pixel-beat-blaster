@@ -1,6 +1,6 @@
 import type { TrackId } from "@/lib/chiptune";
 import { TRACKS, VARIANTS, getBlockCount, type BlockInventory } from "./tracks";
-import { FORGE_INPUT, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
+import { FORGE_INPUT, FORGE_PLUS_CHANCE, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
 
 type Props = {
   level: number;
@@ -25,6 +25,7 @@ export function ForgeModal({
 }: Props) {
   const fee = forgeFee(level);
   const pct = Math.round(FORGE_VARIANT_CHANCE * 100);
+  const plusPct = Math.round(FORGE_PLUS_CHANCE * 100);
 
   return (
     <div className="safe-mobile-shell absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-background/97 p-3 backdrop-blur-sm sm:p-4">
@@ -43,7 +44,7 @@ export function ForgeModal({
 
       <p className="font-pixel text-[7px] leading-relaxed text-muted-foreground">
         Junte {FORGE_INPUT} blocos A iguais + taxa de {fee} ♪ (andar B{level}). Pode gerar variação{" "}
-        B ({pct}%), C ({pct}%) ou uma versão rara Plus (+) (8%)!
+        B ({pct}%), C ({pct}%) ou uma versão rara Plus (+) ({plusPct}%)!
       </p>
 
       <div className="grid gap-2 sm:grid-cols-2">
