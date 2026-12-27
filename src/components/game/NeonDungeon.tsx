@@ -46,12 +46,16 @@ import {
   type Dir,
   type Floor,
   type FloorOptions,
+  type PortalTier,
   type Room,
 } from "./dungeon/generate";
 import { rollBlock } from "./dungeon/drops";
 import {
   AMBUSH_CHANCE,
+  BIG_BOSS_ID,
+  BOSS_IDS,
   MAX_ENEMIES_PER_ROOM,
+  SEMI_BOSS_IDS,
   SPAWNER_ACTIVE_LIMIT,
   SPAWNER_BUDGET,
   getDef,
@@ -79,6 +83,7 @@ import {
 import { ForgeModal } from "./ForgeModal";
 import { InventoryModal } from "./InventoryModal";
 import { ShopModal } from "./ShopModal";
+import { BossIntroBanner } from "./BossIntroBanner";
 
 const W = ROOM_W * TILE;
 const H = ROOM_H * TILE;
@@ -297,6 +302,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const [roomState, setRoomState] = useState<Room["state"]>("CLEARED");
   const [dead, setDead] = useState(false);
   const [transition, setTransition] = useState<string | null>(null);
+  const [bossIntro, setBossIntro] = useState<{
+    tier: PortalTier;
+    name: string;
+    color: string;
+  } | null>(null);
+  const bossIntroTimerRef = useRef<number | null>(null);
   const [rewardBanner, setRewardBanner] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -428,6 +439,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     editorOpen ||
     invOpen ||
     shopOpen ||
+    bossIntro !== null ||
     dead ||
     settingsOpen ||
     mapOpen ||
@@ -1002,6 +1014,27 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           r.state = "COMBAT";
           r.doors.forEach((d) => (d.locked = true));
           setRoomState("COMBAT");
+          const featured =
+            r.enemies.find((e) => e.defId === BIG_BOSS_ID) ??
+            r.enemies.find((e) => BOSS_IDS.includes(e.defId)) ??
+            r.enemies.find((e) => SEMI_BOSS_IDS.includes(e.defId));
+          if (featured) {
+            const def = getDef(featured.defId);
+            const tier: PortalTier =
+              featured.defId === BIG_BOSS_ID
+                ? "BIGBOSS"
+                : BOSS_IDS.includes(featured.defId)
+                  ? "BOSS"
+                  : "SEMIBOSS";
+            if (bossIntroTimerRef.current !== null) clearTimeout(bossIntroTimerRef.current);
+            setBossIntro({ tier, name: def.name, color: def.color });
+            playTrack("kick");
+            playTrack("synth");
+            bossIntroTimerRef.current = window.setTimeout(() => {
+              setBossIntro(null);
+              bossIntroTimerRef.current = null;
+            }, 2100);
+          }
         } else {
           /* Salas pacificas (SHOP, FORGE, SPAWN, SECRET tesouro, CHALLENGE antes do altar) */
           clearRoom(r, false);
@@ -1053,6 +1086,11 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     roomPickups.current = {};
     shopStocks.current = {};
     setShopOpen(false);
+    if (bossIntroTimerRef.current !== null) {
+      clearTimeout(bossIntroTimerRef.current);
+      bossIntroTimerRef.current = null;
+    }
+    setBossIntro(null);
     window.setTimeout(() => setTransition(null), 900);
   }, []);
 
@@ -1599,7 +1637,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
 
   /* ---- audio clock ---- */
   useEffect(() => {
-    if (!running || paused || mapOpen || invOpen || shopOpen || dead || transition) return;
+    if (!running || paused || mapOpen || invOpen || shopOpen || bossIntro || dead || transition)
+      return;
     const ac = getAudio();
     const effectiveBpm = Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0));
     const stepDur = 60 / effectiveBpm / 4 / settings.gameSpeed;
@@ -1667,6 +1706,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     mapOpen,
     invOpen,
     shopOpen,
+    bossIntro,
     dead,
     transition,
     settings.gameSpeed,
@@ -3740,6 +3780,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 px-4 text-center font-pixel text-[10px] uppercase text-neon-cyan">
             {transition}
           </div>
+        )}
+
+        {bossIntro && !dead && (
+          <BossIntroBanner tier={bossIntro.tier} name={bossIntro.name} color={bossIntro.color} />
         )}
 
         {rewardBanner && !transition && !dead && (

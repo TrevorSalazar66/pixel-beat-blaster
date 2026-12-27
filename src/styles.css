@@ -171,3 +171,45 @@
 @utility grid-cols-16 {
   grid-template-columns: repeat(16, minmax(0, 1fr));
 }
+
+@keyframes boss-backdrop-fade {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes boss-ribbon-slash {
+  0% {
+    transform: translateX(-115%) rotate(-6deg);
+    opacity: 0;
+  }
+  15% {
+    transform: translateX(-1%) rotate(-6deg);
+    opacity: 1;
+  }
+  84% {
+    transform: translateX(1%) rotate(-6deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(115%) rotate(-6deg);
+    opacity: 0;
+  }
+}
+
+.boss-intro-backdrop {
+  animation: boss-backdrop-fade 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.boss-intro-ribbon {
+  animation: boss-ribbon-slash 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
