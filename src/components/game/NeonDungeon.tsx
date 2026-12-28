@@ -454,6 +454,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   bpmRef.current = clampEffectiveBpm(bpm, bpmMod, overdriveActive);
   const eliteBeatStep = useRef(0);
   const eliteBeatPulse = useRef(0);
+  /** tiles temporarios convertidos por inimigos (ex: Bass-Quake -> BPM_DOWN / ICE por 4s) */
+  const tempTiles = useRef<{ roomId: string; tx: number; ty: number; prev: number; t: number }[]>(
+    [],
+  );
   const maxHpRef = useRef(START_HP);
   const bpmModRef = useRef(0);
   bpmModRef.current = bpmMod;
@@ -1105,6 +1109,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   );
 
   const goToFloor = useCallback((level: number) => {
+    tempTiles.current = [];
     const f = generateFloor(level, {
       ...floorOptsFromCheats(cheatsRef.current),
       forceShop: floorsSinceShop.current >= 1,
@@ -1640,13 +1645,46 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     });
   }, [grantGhostHp]);
 
-  /* ---- passo do sequenciador: inimigos ritmicos ---- */
-  const handleStep = useCallback(() => {
+  /* ---- passo do sequenciador: inimigos SYNC e REACTIVE ---- */
+  const handleStep = useCallback((stepIdx: number, firedTracks: Set<TrackId>) => {
     const r = room();
     if (frozenRef.current) return;
     eliteBeatStep.current += 1;
     eliteBeatPulse.current = 1;
     if (r.state !== "COMBAT") return;
+
+    const effBpm = Math.min(MAX_EFFECTIVE_BPM, Math.max(MIN_BPM, bpmRef.current));
+    const stepDur = 60 / effBpm / 4 / settingsRef.current.gameSpeed;
+
+    /* Siren (SYNC passo 0 e 8): reseta stacks antes de aplicar o novo pulso de 220px */
+    if (stepIdx === 0 || stepIdx === 8) {
+      for (const o of r.enemies) {
+        o.sirenStacks = 0;
+      }
+      for (const s of r.enemies) {
+        if (s.behavior !== "SIREN_SPEED_AURA" || s.spawnT > 0 || s.stun > 0 || s.hp <= 0) continue;
+        s.pulseFx = 1;
+        blasts.current.push({
+          x: s.x,
+          y: s.y,
+          t: 0,
+          hit: new Set(),
+          dmg: 0,
+          speed: 400,
+          maxT: 0.55,
+          color: "#ff8ad8",
+        });
+        for (const ally of r.enemies) {
+          if (ally.uid === s.uid || ally.behavior === "SIREN_SPEED_AURA" || ally.hp <= 0) continue;
+          if (Math.hypot(ally.x - s.x, ally.y - s.y) <= 220) {
+            ally.sirenStacks = Math.min(2, (ally.sirenStacks ?? 0) + 1);
+            ally.sirenBuffT = stepDur * 8.5;
+            ally.pulseFx = 0.7;
+          }
+        }
+      }
+    }
+
     const alive = r.enemies.filter(
       (e) => e.behavior !== "INFECTED_SPEAKER_SPAWNER" && e.hp > 0,
     ).length;
@@ -1654,37 +1692,165 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     let budget = noCap
       ? 999
       : Math.max(0, Math.min(MAX_ENEMIES_PER_ROOM, SPAWNER_ACTIVE_LIMIT) - alive);
+
     for (const e of [...r.enemies]) {
-      if (e.spawnT > 0 || e.stun > 0) continue;
+      if (e.spawnT > 0 || e.stun > 0 || e.hp <= 0) continue;
       e.steps += 1;
-      if (e.behavior === "LASER_SNIPER_LOCK") {
-        const see = hasLineOfSight(r, e.x, e.y, player.current.x, player.current.y);
-        if (!see) {
-          e.lock = null;
-          e.steps = 0;
-        } else if (e.steps % 8 === 0) {
-          const target = e.lock ?? { x: player.current.x, y: player.current.y };
-          const dx = target.x - e.x;
-          const dy = target.y - e.y;
-          const d = Math.hypot(dx, dy) || 1;
+      const ex = player.current.x - e.x;
+      const ey = player.current.y - e.y;
+      const dist = Math.hypot(ex, ey) || 1;
+
+      /* Perseguidor Neon (REACTIVE): micro-impulso +35% por 0.15s nos tempos fortes se jogador dispara KICK */
+      if (e.behavior === "RUSH_PLAYER" && stepIdx % 4 === 0 && firedTracks.has("kick")) {
+        e.rhythmBoostT = 0.15;
+      }
+
+      /* Glitch Flutuante (REACTIVE): esquiva lateral curta perpendicular ao jogador quando dispara HAT */
+      if (e.behavior === "FLY_IGNORES_CHASMS" && firedTracks.has("hat")) {
+        const side = Math.random() < 0.5 ? 1 : -1;
+        e.dodgeT = 0.16;
+        e.dodgeVx = (-ey / dist) * side * 220;
+        e.dodgeVy = (ex / dist) * side * 220;
+      }
+
+      /* Siren Curandeira (REACTIVE): rouba ressonancia do SYNTH (-0.25s de cooldown por bloco) */
+      if (e.behavior === "SIREN_HEALER" && firedTracks.has("synth")) {
+        e.cooldown = Math.max(0.05, e.cooldown - 0.25);
+        e.pulseFx = 0.8;
+      }
+
+      /* Torre Atiradora (SYNC): carrega nos passos 2,6,10,14 e dispara nos passos 4 e 12 */
+      if (e.behavior === "SHOOT_AT_PLAYER_PERIODIC") {
+        if (stepIdx === 2 || stepIdx === 6 || stepIdx === 10 || stepIdx === 14) {
+          e.chargeGlow = 1;
+        } else if (
+          (stepIdx === 4 || stepIdx === 12) &&
+          dist < 620 &&
+          hasLineOfSight(r, e.x, e.y, player.current.x, player.current.y)
+        ) {
           shots.current.push({
             x: e.x,
             y: e.y,
-            vx: (dx / d) * 900,
-            vy: (dy / d) * 900,
-            life: 1.4,
-            color: "#ff2e5b",
-            r: 4,
+            vx: (ex / dist) * 260,
+            vy: (ey / dist) * 260,
+            life: 2.4,
+            color: e.color,
+            r: 4.5,
             dmg: e.damage,
             hostile: true,
             pierce: false,
           });
-          e.lock = null;
-        } else {
-          e.lock = { x: player.current.x, y: player.current.y };
+          e.chargeGlow = 0;
         }
       }
-      if (e.behavior === "INFECTED_SPEAKER_SPAWNER" && e.steps % 8 === 0) {
+
+      /* Bass-Dropper (SYNC): carrega nos passos 12-15 (< 190px) e explode no passo 0 */
+      if (e.behavior === "BASS_DROP_SHOCKWAVE") {
+        if (stepIdx >= 12 && stepIdx <= 15) {
+          if (dist < 190 || (e.bassChargeSteps ?? 0) > 0) {
+            e.bassChargeSteps = stepIdx - 11; // 1..4
+            e.chargeGlow = 1;
+          }
+        } else if (stepIdx === 0) {
+          if ((e.bassChargeSteps ?? 0) > 0 || dist < 190) {
+            blasts.current.push({
+              x: e.x,
+              y: e.y,
+              t: 0,
+              hit: new Set(),
+              hostile: true,
+              dmg: e.damage,
+              speed: 260,
+              maxT: 0.6,
+              color: "#ff6a00",
+            });
+          }
+          e.bassChargeSteps = 0;
+          e.chargeGlow = 0;
+        } else {
+          e.bassChargeSteps = 0;
+        }
+      }
+
+      /* Laser-Sniper (SYNC): trava por 6 passos, congela nos 2 finais (6-7 / 14-15) e dispara em 0 e 8 */
+      if (e.behavior === "LASER_SNIPER_LOCK") {
+        const sub = stepIdx % 8;
+        const see = hasLineOfSight(r, e.x, e.y, player.current.x, player.current.y);
+        if (!see && !e.lockFrozen) {
+          e.lock = null;
+          e.lockFrozen = false;
+        } else if (sub === 0) {
+          if (e.lock) {
+            const dx = e.lock.x - e.x;
+            const dy = e.lock.y - e.y;
+            const d = Math.hypot(dx, dy) || 1;
+            shots.current.push({
+              x: e.x,
+              y: e.y,
+              vx: (dx / d) * 900,
+              vy: (dy / d) * 900,
+              life: 1.4,
+              color: "#ff2e5b",
+              r: 4,
+              dmg: e.damage,
+              hostile: true,
+              pierce: false,
+            });
+          }
+          e.lock = null;
+          e.lockFrozen = false;
+        } else if (sub === 6 || sub === 7) {
+          if (!e.lock && see) e.lock = { x: player.current.x, y: player.current.y };
+          if (e.lock) e.lockFrozen = true;
+        } else if (see) {
+          e.lock = { x: player.current.x, y: player.current.y };
+          e.lockFrozen = false;
+        }
+      }
+
+      /* Perseguidor Distorcido (SYNC): trava direcao em 6-7 / 14-15 (< 300px) e investe em 8 / 0 */
+      if (e.behavior === "DASH_CHARGE") {
+        if (stepIdx === 6 || stepIdx === 14) {
+          if (dist < 300 && (e.dashT ?? 0) <= 0) {
+            e.dashLock = { dx: ex / dist, dy: ey / dist };
+          }
+        } else if (stepIdx === 7 || stepIdx === 15) {
+          if (!e.dashLock && dist < 300 && (e.dashT ?? 0) <= 0) {
+            e.dashLock = { dx: ex / dist, dy: ey / dist };
+          }
+        } else if ((stepIdx === 8 || stepIdx === 0) && e.dashLock) {
+          e.dashT = 0.28;
+          e.dvx = e.dashLock.dx;
+          e.dvy = e.dashLock.dy;
+          e.dashLock = null;
+          e.hitFlash = 0.12;
+        }
+      }
+
+      /* Glitch Teleporte (SYNC): marca anel holografico no passo 12 (~90px) e teleporta no passo 0 */
+      if (e.behavior === "FLY_TELEPORT_BLINK") {
+        if (stepIdx === 12) {
+          const ang = Math.random() * Math.PI * 2;
+          const spot = safeDropSpot(
+            r,
+            player.current.x + Math.cos(ang) * 90,
+            player.current.y + Math.sin(ang) * 90,
+          );
+          e.blinkTarget = { x: spot.x, y: spot.y, stepsLeft: 4 };
+        } else if (stepIdx >= 13 && stepIdx <= 15 && e.blinkTarget) {
+          e.blinkTarget.stepsLeft = 16 - stepIdx;
+        } else if (stepIdx === 0 && e.blinkTarget) {
+          e.x = e.blinkTarget.x;
+          e.y = e.blinkTarget.y;
+          clampToRoom(e);
+          e.blinkTarget = null;
+          e.hitFlash = 0.2;
+        }
+      }
+
+      /* Caixa de Som Infectada (SYNC): invoca a cada 8 passos (0 e 8) */
+      if (e.behavior === "INFECTED_SPEAKER_SPAWNER" && (stepIdx === 0 || stepIdx === 8)) {
+        e.pulseFx = 1;
         const spawned = e.spawned ?? 0;
         if (
           budget > 0 &&
@@ -1826,13 +1992,18 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                 setDashProgress(dashStepsRef.current / STEPS);
               }
             }
-            handleStep();
+            const firedTracks = new Set<TrackId>();
             if (!mutedRef.current) {
               patternRef.current.forEach((row, t) => {
                 const cell = row[s];
-                if (cell) fire(t, cell.rare, cell.variant);
+                const tr = TRACKS[t];
+                if (cell && tr) {
+                  firedTracks.add(tr.id);
+                  fire(t, cell.rare, cell.variant);
+                }
               });
             }
+            handleStep(s, firedTracks);
           },
           Math.max(0, (when - ac.currentTime) * 1000),
         );
@@ -2028,11 +2199,32 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           setReverseBeat(wantRev);
         }
 
-        /* Chao de Estatica (Mute): silencia disparos do Mix enquanto estiver em cima (ignorado durante dash) */
-        const wantMute = !dashingNow && under === T.MUTE;
+        /* Chao de Estatica (Mute) ou contato com Caixa de Som Infectada: silencia disparos do Mix */
+        const touchingSpeaker = r.enemies.some(
+          (e) =>
+            e.behavior === "INFECTED_SPEAKER_SPAWNER" &&
+            e.spawnT <= 0 &&
+            e.hp > 0 &&
+            Math.hypot(player.current.x - e.x, player.current.y - e.y) <
+              e.size / 2 + SIZE / 2 + 8,
+        );
+        const wantMute = (!dashingNow && under === T.MUTE) || touchingSpeaker;
         if (wantMute !== mutedRef.current) {
           mutedRef.current = wantMute;
           setMutedBeat(wantMute);
+        }
+
+        /* Reverte tiles temporarios criados por inimigos (ex: Bass-Quake) */
+        if (tempTiles.current.length > 0) {
+          tempTiles.current = tempTiles.current.filter((tt) => {
+            tt.t -= dt;
+            if (tt.t <= 0) {
+              const targetRoom = floorRef.current.rooms[tt.roomId];
+              if (targetRoom?.tiles[tt.ty]) targetRoom.tiles[tt.ty]![tt.tx] = tt.prev;
+              return false;
+            }
+            return true;
+          });
         }
 
         /* Bateria Overdrive timer */
@@ -2195,12 +2387,6 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       /* enemies */
       const cur = room();
       if (!frozen) {
-        /* Siren: aura de velocidade para os outros inimigos da sala */
-        const sirens = cur.enemies.filter(
-          (e) => e.behavior === "SIREN_SPEED_AURA" && e.spawnT <= 0 && e.stun <= 0,
-        ).length;
-        const auraMul = 1 + Math.min(0.6, sirens * 0.3);
-
         /** inimigos gerados neste frame (divisao do boss redondo) */
         const born: Enemy[] = [];
 
@@ -2211,6 +2397,13 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           }
           e.hitFlash = Math.max(0, e.hitFlash - dt);
           e.vamp = Math.max(0, e.vamp - dt);
+          if ((e.chargeGlow ?? 0) > 0) e.chargeGlow = Math.max(0, (e.chargeGlow ?? 0) - dt * 3.5);
+          if ((e.pulseFx ?? 0) > 0) e.pulseFx = Math.max(0, (e.pulseFx ?? 0) - dt * 2.5);
+          if ((e.rhythmBoostT ?? 0) > 0) e.rhythmBoostT = Math.max(0, (e.rhythmBoostT ?? 0) - dt);
+          if ((e.sirenBuffT ?? 0) > 0) {
+            e.sirenBuffT = Math.max(0, (e.sirenBuffT ?? 0) - dt);
+            if (e.sirenBuffT <= 0) e.sirenStacks = 0;
+          }
           if (e.stun > 0) {
             e.stun -= dt;
             continue;
@@ -2273,11 +2466,25 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           const eStatusMul =
             ((e.chillT ?? 0) > 0 ? 0.55 : 1) *
             ((e.slowT ?? 0) > 0 ? (e.slowMul ?? 0.75) : 1) *
-            ((e.boostT ?? 0) > 0 ? 1.45 : 1);
-          const spd = (e.behavior === "SIREN_SPEED_AURA" ? 1 : auraMul) * eStatusMul;
+            ((e.boostT ?? 0) > 0 ? 1.45 : 1) *
+            ((e.rhythmBoostT ?? 0) > 0 ? 1.35 : 1) *
+            (e.dashLock ? 0.25 : 1);
+          const sirenMul =
+            (e.sirenBuffT ?? 0) > 0 ? 1 + Math.min(0.5, (e.sirenStacks ?? 0) * 0.25) : 1;
+          const spd = (e.behavior === "SIREN_SPEED_AURA" ? 1 : sirenMul) * eStatusMul;
           const ex = player.current.x - e.x;
           const ey = player.current.y - e.y;
           const dist = Math.hypot(ex, ey) || 1;
+
+          /* Glitch Flutuante (REACTIVE): aplica deslocamento lateral curto quando jogador dispara HAT */
+          if ((e.dodgeT ?? 0) > 0) {
+            e.dodgeT = Math.max(0, (e.dodgeT ?? 0) - dt);
+            const dnx = e.x + (e.dodgeVx ?? 0) * dt;
+            const dny = e.y + (e.dodgeVy ?? 0) * dt;
+            if (!enemyBlocked(cur, dnx, e.y, flying, e.size)) e.x = dnx;
+            if (!enemyBlocked(cur, e.x, dny, flying, e.size)) e.y = dny;
+            clampToRoom(e);
+          }
 
           if (
             e.behavior === "RUSH_PLAYER" ||
@@ -2627,39 +2834,51 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
 
           /* ---------- variantes elite ---------- */
           if (e.behavior === "DASH_CHARGE") {
-            /* investida reta em alta velocidade */
-            e.cooldown = Math.max(-0.5, e.cooldown - dt);
+            /* Perseguidor Distorcido (SYNC): investida disparada nos passos 8 / 0 a 500 px/s por 0.28s */
             if ((e.dashT ?? 0) > 0) {
               e.dashT = Math.max(0, (e.dashT ?? 0) - dt);
-              const nx = e.x + (e.dvx ?? 0) * 520 * dt;
-              const ny = e.y + (e.dvy ?? 0) * 520 * dt;
+              const nx = e.x + (e.dvx ?? 0) * 500 * dt;
+              const ny = e.y + (e.dvy ?? 0) * 500 * dt;
               if (!enemyBlocked(cur, nx, e.y, false, e.size)) e.x = nx;
               else e.dashT = 0;
               if (!enemyBlocked(cur, e.x, ny, false, e.size)) e.y = ny;
               else e.dashT = 0;
               clampToRoom(e);
-            } else if (e.cooldown <= 0 && dist < 320) {
-              e.cooldown = getDef(e.defId).fireRate ?? 2.2;
-              e.dashT = 0.3;
-              e.dvx = ex / dist;
-              e.dvy = ey / dist;
-              e.hitFlash = 0.12;
             }
           }
 
           if (e.behavior === "SHOOT_SPREAD_BURST") {
-            /* rajada tripla em leque */
+            /* Torre Tripla (OFFBEAT): timer 2.2s, leque -0.28/0/+0.28 a 280 px/s; 4o tiro se BPM >= 160 */
+            if ((e.delayedShotT ?? 0) > 0) {
+              e.delayedShotT = (e.delayedShotT ?? 0) - dt;
+              if (e.delayedShotT <= 0) {
+                const ang = e.delayedShotAng ?? Math.atan2(ey, ex);
+                shots.current.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(ang) * 280,
+                  vy: Math.sin(ang) * 280,
+                  life: 2.4,
+                  color: "#ffffff",
+                  r: 4.5,
+                  dmg: e.damage,
+                  hostile: true,
+                  pierce: false,
+                });
+                delete e.delayedShotT;
+              }
+            }
             e.cooldown = Math.max(-0.5, e.cooldown - dt);
             if (e.cooldown <= 0) {
-              e.cooldown = getDef(e.defId).fireRate ?? 2.4;
+              e.cooldown = getDef(e.defId).fireRate ?? 2.2;
               if (dist < 620 && hasLineOfSight(cur, e.x, e.y, player.current.x, player.current.y)) {
                 const base = Math.atan2(ey, ex);
-                for (const off of [-0.24, 0, 0.24])
+                for (const off of [-0.28, 0, 0.28])
                   shots.current.push({
                     x: e.x,
                     y: e.y,
-                    vx: Math.cos(base + off) * 300,
-                    vy: Math.sin(base + off) * 300,
+                    vx: Math.cos(base + off) * 280,
+                    vy: Math.sin(base + off) * 280,
                     life: 2.4,
                     color: e.color,
                     r: 4,
@@ -2667,34 +2886,21 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                     hostile: true,
                     pierce: false,
                   });
+                if (bpmRef.current >= 160) {
+                  e.delayedShotT = 0.25;
+                  e.delayedShotAng = base;
+                }
               }
             }
           }
 
-          if (e.behavior === "FLY_TELEPORT_BLINK") {
-            /* pisca para perto do jogador */
-            e.cooldown = Math.max(-0.5, e.cooldown - dt);
-            if (e.cooldown <= 0) {
-              e.cooldown = getDef(e.defId).fireRate ?? 2.8;
-              const ang = Math.random() * Math.PI * 2;
-              const spot = safeDropSpot(
-                cur,
-                player.current.x + Math.cos(ang) * 76,
-                player.current.y + Math.sin(ang) * 76,
-              );
-              e.x = spot.x;
-              e.y = spot.y;
-              clampToRoom(e);
-              e.spawnT = 0.2;
-              e.hitFlash = 0.2;
-            }
-          }
+          /* Glitch Teleporte (SYNC): teleporte migrado para handleStep (passo 12 -> passo 0) */
 
           if (e.behavior === "SIREN_HEALER") {
-            /* cura aliados proximos em pulsos */
+            /* Siren Curandeira (REACTIVE): cura aliados (+12% HP em 170px) a cada 3.2s (-0.25s por SYNTH) */
             e.cooldown = Math.max(-0.5, e.cooldown - dt);
             if (e.cooldown <= 0) {
-              e.cooldown = getDef(e.defId).fireRate ?? 3;
+              e.cooldown = getDef(e.defId).fireRate ?? 3.2;
               let healed = false;
               for (const o of cur.enemies) {
                 if (o.uid === e.uid || o.hp <= 0 || o.hp >= o.maxHp) continue;
@@ -2718,10 +2924,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           }
 
           if (e.behavior === "BASS_QUAKE_DOUBLE") {
-            /* onda dupla concentrica */
+            /* Bass-Quake (OFFBEAT): 3.0s, <240px -> 2 ondas (310 e 165 px/s) + 4 tiles cardeais BPM_DOWN/ICE por 4s */
             e.cooldown = Math.max(-0.5, e.cooldown - dt);
             if (e.cooldown <= 0) {
-              e.cooldown = getDef(e.defId).fireRate ?? 3.2;
+              e.cooldown = getDef(e.defId).fireRate ?? 3.0;
               if (dist < 240) {
                 blasts.current.push({
                   x: e.x,
@@ -2730,7 +2936,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                   hit: new Set(),
                   hostile: true,
                   dmg: e.damage,
-                  speed: 320,
+                  speed: 310,
                   maxT: 0.6,
                   color: "#ff9500",
                 });
@@ -2741,23 +2947,49 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                   hit: new Set(),
                   hostile: true,
                   dmg: e.damage,
-                  speed: 170,
+                  speed: 165,
                   maxT: 0.95,
                   color: "#ffbd55",
                 });
+                const ctxTile = Math.floor(e.x / TILE);
+                const ctyTile = Math.floor(e.y / TILE);
+                const newTile = floorRef.current.level % 2 === 0 ? T.ICE : T.BPM_DOWN;
+                const dirs: [number, number][] = [
+                  [1, 0],
+                  [-1, 0],
+                  [0, 1],
+                  [0, -1],
+                ];
+                for (const [ox, oy] of dirs) {
+                  const tx = ctxTile + ox;
+                  const ty = ctyTile + oy;
+                  if (tx <= 0 || ty <= 0 || tx >= ROOM_W - 1 || ty >= ROOM_H - 1) continue;
+                  const existing = tempTiles.current.find(
+                    (tt) => tt.roomId === cur.id && tt.tx === tx && tt.ty === ty,
+                  );
+                  if (existing) {
+                    existing.t = 4.0;
+                    cur.tiles[ty]![tx] = newTile;
+                  } else if (cur.tiles[ty]?.[tx] === T.FLOOR) {
+                    tempTiles.current.push({
+                      roomId: cur.id,
+                      tx,
+                      ty,
+                      prev: T.FLOOR,
+                      t: 4.0,
+                    });
+                    cur.tiles[ty]![tx] = newTile;
+                  }
+                }
               }
             }
           }
 
-          if (
-            e.behavior === "SHOOT_AT_PLAYER_PERIODIC" ||
-            e.behavior === "BOSS_PATTERN_WAVES_AND_PROJECTILES"
-          ) {
-            const boss = e.behavior === "BOSS_PATTERN_WAVES_AND_PROJECTILES";
+          /* Torre Atiradora (SYNC) disparando em handleStep (passos 4 e 12); aqui fica apenas o Boss Maestro */
+          if (e.behavior === "BOSS_PATTERN_WAVES_AND_PROJECTILES") {
+            const boss = true;
             e.cooldown = Math.max(-0.5, e.cooldown - dt);
-            const canSee =
-              boss ||
-              (dist < 620 && hasLineOfSight(cur, e.x, e.y, player.current.x, player.current.y));
+            const canSee = true;
             if (e.cooldown <= 0) {
               /* recarrega sempre, mesmo sem tiro: evita rajadas infinitas */
               if (!boss) e.cooldown = getDef(e.defId).fireRate ?? 2;
@@ -2844,25 +3076,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             }
           }
 
-          /* Bass-Dropper: onda de choque circular ao se aproximar */
-          if (e.behavior === "BASS_DROP_SHOCKWAVE") {
-            e.cooldown = Math.max(-0.5, e.cooldown - dt);
-            if (e.cooldown <= 0) {
-              e.cooldown = 2.6;
-              if (dist < 190)
-                blasts.current.push({
-                  x: e.x,
-                  y: e.y,
-                  t: 0,
-                  hit: new Set(),
-                  hostile: true,
-                  dmg: e.damage,
-                  speed: 260,
-                  maxT: 0.6,
-                  color: "#ff6a00",
-                });
-            }
-          }
+          /* Bass-Dropper (SYNC): onda de choque disparada em handleStep (passos 12-15 -> passo 0) */
 
           if (tileAt(cur, e.x, e.y) === T.SPIKE && !flying) {
             e.spikeT += dt;
@@ -3527,20 +3741,67 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         ctx.restore();
       }
 
-      /* miras laser travadas (Laser-Sniper) */
+      /* telegraphs no chao e linhas de mira (Laser-Sniper, Glitch Teleporte, Perseguidor Distorcido) */
       for (const e of cur.enemies) {
-        if (!e.lock || e.spawnT > 0) continue;
-        ctx.save();
-        ctx.globalAlpha = 0.45 + Math.sin(now / 90) * 0.2;
-        ctx.strokeStyle = "#ff2e5b";
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = "#ff2e5b";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(e.x, e.y);
-        ctx.lineTo(e.lock.x, e.lock.y);
-        ctx.stroke();
-        ctx.restore();
+        if (e.spawnT > 0 || e.hp <= 0) continue;
+        if (e.lock) {
+          ctx.save();
+          const frozenLock = !!e.lockFrozen;
+          ctx.globalAlpha = frozenLock ? 0.85 + Math.sin(now / 35) * 0.15 : 0.45 + Math.sin(now / 90) * 0.2;
+          ctx.strokeStyle = frozenLock ? "#ffffff" : "#ff2e5b";
+          ctx.shadowBlur = frozenLock ? 18 : 12;
+          ctx.shadowColor = frozenLock ? "#ffffff" : "#ff2e5b";
+          ctx.lineWidth = frozenLock ? 3 : 2;
+          ctx.beginPath();
+          ctx.moveTo(e.x, e.y);
+          ctx.lineTo(e.lock.x, e.lock.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (e.dashLock) {
+          ctx.save();
+          ctx.globalAlpha = 0.65 + Math.sin(now / 50) * 0.25;
+          ctx.strokeStyle = "#ffe23d";
+          ctx.shadowBlur = 12;
+          ctx.shadowColor = "#ffe23d";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(e.x, e.y);
+          ctx.lineTo(e.x + e.dashLock.dx * 150, e.y + e.dashLock.dy * 150);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (e.blinkTarget) {
+          const bt = e.blinkTarget;
+          const frac = Math.max(0.15, bt.stepsLeft / 4);
+          ctx.save();
+          ctx.strokeStyle = "#66f0ff";
+          ctx.shadowBlur = 14;
+          ctx.shadowColor = "#66f0ff";
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = 0.55 + (1 - frac) * 0.45;
+          ctx.beginPath();
+          ctx.arc(bt.x, bt.y, 12 + frac * 18, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(bt.x, bt.y, 6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if ((e.bassChargeSteps ?? 0) > 0) {
+          const frac = Math.max(0.15, (5 - (e.bassChargeSteps ?? 1)) / 4);
+          ctx.save();
+          ctx.strokeStyle = "#ff6a00";
+          ctx.shadowBlur = 14;
+          ctx.shadowColor = "#ff6a00";
+          ctx.lineWidth = 2.4;
+          ctx.globalAlpha = 0.45 + (1 - frac) * 0.5;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, e.size / 2 + 10 + frac * 42, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       /* enemies (Codex Visual: forma externa + forma interna + rastro neon) */
@@ -3613,6 +3874,19 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           ctx.restore();
         }
 
+        /* Brilho de carga sincronizado ao beat (Torre Atiradora / Bass-Dropper / Siren) */
+        if ((e.chargeGlow ?? 0) > 0 || (e.pulseFx ?? 0) > 0) {
+          const g = Math.max(e.chargeGlow ?? 0, e.pulseFx ?? 0);
+          ctx.save();
+          ctx.strokeStyle = "#ffffff";
+          ctx.shadowBlur = 14;
+          ctx.shadowColor = e.color;
+          ctx.lineWidth = 1.5 + g * 1.8;
+          ctx.globalAlpha = g * 0.75;
+          drawShape(ctx, shape, e.x, e.y, e.size / 2 + 4 + (1 - g) * 8, rot, "stroke");
+          ctx.restore();
+        }
+
         /* Indicador visual de Marca (Snare C / C+) */
         if ((e.markT ?? 0) > 0) {
           ctx.save();
@@ -3636,6 +3910,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           ctx.strokeStyle = "#3dff9e";
           ctx.lineWidth = 3;
           ctx.strokeRect(e.x - e.size / 2 - 5, e.y - e.size / 2 - 5, e.size + 10, e.size + 10);
+          /* Sub-ruido visual em 2 tiles (80px) sinalizando zona de MUTE ao encostar */
+          ctx.save();
+          ctx.globalAlpha = 0.16 + Math.sin(now / 110) * 0.08;
+          ctx.strokeStyle = "#ff4466";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, TILE * 2, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
         if (e.behavior === "BOSS_BOUNCE_SPLIT" || e.behavior === "BOSS_TRI_SPIRAL") {
           ctx.globalAlpha = 0.35 + Math.sin(now / 130) * 0.15;

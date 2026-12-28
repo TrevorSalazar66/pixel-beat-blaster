@@ -65,7 +65,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
     name: "Perseguidor Neon",
     hpBase: 15,
     damageBase: 1,
-    speed: 2.2,
+    speed: 2.0,
     behavior: "RUSH_PLAYER",
     color: "#00e5ff",
     shape: "triangle",
@@ -85,9 +85,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "floater_glitch",
     name: "Glitch Flutuante",
-    hpBase: 10,
+    hpBase: 12,
     damageBase: 1,
-    speed: 1.8,
+    speed: 1.7,
     behavior: "FLY_IGNORES_CHASMS",
     color: "#ffe23d",
     shape: "triangle",
@@ -186,7 +186,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "siren_support",
     name: "Siren",
-    hpBase: 14,
+    hpBase: 16,
     damageBase: 1,
     speed: 1.4,
     behavior: "SIREN_SPEED_AURA",
@@ -197,7 +197,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "bass_dropper",
     name: "Bass-Dropper",
-    hpBase: 34,
+    hpBase: 36,
     damageBase: 2,
     speed: 0.8,
     behavior: "BASS_DROP_SHOCKWAVE",
@@ -220,7 +220,7 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "infected_speaker",
     name: "Caixa de Som Infectada",
-    hpBase: 40,
+    hpBase: 42,
     damageBase: 1,
     speed: 0,
     behavior: "INFECTED_SPEAKER_SPAWNER",
@@ -232,9 +232,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "chaser_neon_elite",
     name: "Perseguidor Distorcido",
-    hpBase: 22,
+    hpBase: 24,
     damageBase: 2,
-    speed: 2.0,
+    speed: 1.9,
     behavior: "DASH_CHARGE",
     fireRate: 2.2,
     color: "#ffe23d",
@@ -246,11 +246,11 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "turret_pixel_burst",
     name: "Torre Tripla",
-    hpBase: 26,
+    hpBase: 28,
     damageBase: 1,
     speed: 0,
     behavior: "SHOOT_SPREAD_BURST",
-    fireRate: 2.4,
+    fireRate: 2.2,
     color: "#00c8ff",
     shape: "hexagon",
     innerShape: "hexagon",
@@ -259,9 +259,9 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "floater_glitch_blink",
     name: "Glitch Teleporte",
-    hpBase: 14,
+    hpBase: 16,
     damageBase: 1,
-    speed: 1.6,
+    speed: 1.5,
     behavior: "FLY_TELEPORT_BLINK",
     fireRate: 2.8,
     color: "#66f0ff",
@@ -273,11 +273,11 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "siren_healer",
     name: "Siren Curandeira",
-    hpBase: 20,
+    hpBase: 22,
     damageBase: 1,
-    speed: 1.5,
+    speed: 1.4,
     behavior: "SIREN_HEALER",
-    fireRate: 3.0,
+    fireRate: 3.2,
     color: "#ff5fa8",
     shape: "circle",
     innerShape: "square",
@@ -286,11 +286,11 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "bass_dropper_quake",
     name: "Bass-Quake",
-    hpBase: 46,
+    hpBase: 48,
     damageBase: 2,
-    speed: 0.9,
+    speed: 0.85,
     behavior: "BASS_QUAKE_DOUBLE",
-    fireRate: 3.2,
+    fireRate: 3.0,
     color: "#ff9500",
     shape: "square",
     innerShape: "circle",
@@ -492,4 +492,28 @@ export type Enemy = {
   boostT?: number;
   /** historico curto de posicoes para o rastro neon */
   trailPts?: { x: number; y: number; rot: number }[];
+  /** micro-impulso ritmico do Perseguidor Neon (+35% vel por 0.15s) */
+  rhythmBoostT?: number;
+  /** brilho de carga sincronizado ao beat (Torre Atiradora / Bass-Dropper) */
+  chargeGlow?: number;
+  /** esquiva lateral curta do Glitch Flutuante ao disparar HAT */
+  dodgeT?: number;
+  dodgeVx?: number;
+  dodgeVy?: number;
+  /** buff de velocidade recebido do pulso da Siren (+25%/stack ate +50%) */
+  sirenBuffT?: number;
+  sirenStacks?: number;
+  /** carga do Bass-Dropper nos passos 12-15 (progresso 1..4) */
+  bassChargeSteps?: number;
+  /** mira travada e congelada do Laser-Sniper nos 2 passos finais */
+  lockFrozen?: boolean;
+  /** telegraph direcional da investida do Perseguidor Distorcido (passos 6-7 / 14-15) */
+  dashLock?: { dx: number; dy: number } | null;
+  /** 4o tiro atrasado da Torre Tripla quando BPM >= 160 */
+  delayedShotT?: number;
+  delayedShotAng?: number;
+  /** ponto holografico de teleporte do Glitch Teleporte (passo 12 -> passo 0) */
+  blinkTarget?: { x: number; y: number; stepsLeft: number } | null;
+  /** pulso visual sincronizado ao beat (Siren / Caixa Infectada) */
+  pulseFx?: number;
 };
