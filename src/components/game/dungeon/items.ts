@@ -110,7 +110,7 @@ export const RELIC_DEFS: RelicDef[] = [
   {
     id: "rhythm_capacitor",
     name: "Condensador",
-    desc: "+1 Vida Fantasma extra nos blocos de escudo e dash.",
+    desc: "+1 Vida Fantasma extra nos blocos de escudo e impulso+.",
     cost: 24,
     color: "#2ec8ff",
     icon: "⬡",

@@ -7,6 +7,12 @@ type Props = {
   orientation: Orientation;
   input: React.MutableRefObject<TouchInput>;
   enabled: boolean;
+  dashReady: boolean;
+  dashProgress: number;
+  onDash: () => void;
+  quickItemIcon?: string | undefined;
+  quickItemColor?: string | undefined;
+  onQuickItem?: () => void;
 };
 
 const MAX_R = 50;
@@ -14,10 +20,20 @@ const MAX_R = 50;
 /**
  * Dual-stick ergonômico para Retrato e Paisagem:
  * Metade esquerda = movimento 360° (ciano).
- * Metade direita = mira e disparo contínuo (magenta).
+ * Metade direita = mira e disparo contínuo (magenta) + 3 botões extras em arco ao redor.
  * Usa refs para multitouch simultâneo sem perda de ponteiro.
  */
-export function TouchControls({ orientation, input, enabled }: Props) {
+export function TouchControls({
+  orientation,
+  input,
+  enabled,
+  dashReady,
+  dashProgress,
+  onDash,
+  quickItemIcon,
+  quickItemColor,
+  onQuickItem,
+}: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const moveRef = useRef<Stick | null>(null);
   const fireRef = useRef<Stick | null>(null);
@@ -105,6 +121,7 @@ export function TouchControls({ orientation, input, enabled }: Props) {
 
   const hintBottom = portrait ? "bottom-20" : "bottom-14";
   const hintSize = portrait ? "h-24 w-24" : "h-20 w-20";
+  const dashPct = Math.round(Math.max(0, Math.min(1, dashProgress)) * 100);
 
   return (
     <div
@@ -134,6 +151,68 @@ export function TouchControls({ orientation, input, enabled }: Props) {
           </span>
         </div>
       )}
+
+      {/* 3 botões extras em arco ao redor do joystick de ataque (lado direito) */}
+      <div
+        className={`pointer-events-none absolute ${
+          portrait ? "right-4 bottom-20 h-44 w-44" : "right-4 bottom-12 h-36 w-40"
+        }`}
+      >
+        {/* Botão 1 (Superior): DASH — recarrega 1x por loop completo do Mix */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (dashReady) onDash();
+          }}
+          className="pointer-events-auto absolute right-3 top-0 flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 font-pixel text-[6px] uppercase transition-transform active:scale-90"
+          style={{
+            borderColor: dashReady ? "#2ec8ff" : "#475569",
+            color: dashReady ? "#2ec8ff" : "#94a3b8",
+            background: dashReady
+              ? "rgba(46, 200, 255, 0.22)"
+              : `conic-gradient(rgba(46, 200, 255, 0.28) ${dashPct}%, rgba(15, 23, 42, 0.75) 0%)`,
+            boxShadow: dashReady ? "0 0 14px rgba(46, 200, 255, 0.55)" : "none",
+          }}
+          aria-label="Dash"
+        >
+          <span className="text-[11px] leading-none">»</span>
+          <span className="mt-0.5 text-[5px]">{dashReady ? "DASH" : `${dashPct}%`}</span>
+        </button>
+
+        {/* Botão 2 (Superior-Esquerdo): Atalho rápido do 1º consumível da mochila */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (quickItemIcon && onQuickItem) onQuickItem();
+          }}
+          className="pointer-events-auto absolute left-4 top-8 flex h-11 w-11 flex-col items-center justify-center rounded-full border font-pixel text-[6px] uppercase transition-transform active:scale-90"
+          style={{
+            borderColor: quickItemIcon ? (quickItemColor ?? "#ffe23d") : "#334155",
+            color: quickItemIcon ? (quickItemColor ?? "#ffe23d") : "#475569",
+            background: quickItemIcon ? "rgba(15, 23, 42, 0.78)" : "rgba(15, 23, 42, 0.45)",
+            boxShadow: quickItemIcon ? `0 0 10px ${quickItemColor ?? "#ffe23d"}44` : "none",
+          }}
+          aria-label="Usar item rápido"
+        >
+          <span className="text-[10px] leading-none">{quickItemIcon ?? "·"}</span>
+          <span className="mt-0.5 text-[5px]">{quickItemIcon ? "ITEM" : "ALT1"}</span>
+        </button>
+
+        {/* Botão 3 (Esquerdo-Inferior): Slot extra reservado para habilidade futura */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          className="pointer-events-auto absolute left-0 bottom-5 flex h-11 w-11 flex-col items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/45 font-pixel text-[5px] uppercase text-slate-500"
+          aria-label="Habilidade extra"
+        >
+          <span className="text-[9px] leading-none">◇</span>
+          <span className="mt-0.5">ALT2</span>
+        </button>
+      </div>
 
       {moveStick && <StickView s={moveStick} color="0, 229, 255" />}
       {fireStick && <StickView s={fireStick} color="255, 0, 100" />}

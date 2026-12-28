@@ -495,6 +495,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const pools = useRef<Pool[]>([]);
   const beams = useRef<Beam[]>([]);
   const dash = useRef({ x: 0, y: 0, t: 0 });
+  const dashReadyRef = useRef(true);
+  const dashStepsRef = useRef(STEPS);
+  const [dashReady, setDashReady] = useState(true);
+  const [dashProgress, setDashProgress] = useState(1);
+  const hatStrideT = useRef(0);
+  const hatStrideBonus = useRef(1);
   const lastMove = useRef({ x: 0, y: 0 });
   const hpRef = useRef(hp);
   hpRef.current = hp;
@@ -1102,6 +1108,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     setRelics({});
     overdriveT.current = 0;
     setOverdriveActive(false);
+    dash.current = { x: 0, y: 0, t: 0 };
+    dashReadyRef.current = true;
+    dashStepsRef.current = STEPS;
+    setDashReady(true);
+    setDashProgress(1);
+    hatStrideT.current = 0;
     setInvOpen(false);
     setShopOpen(false);
     setShopMsg(null);
@@ -1141,6 +1153,44 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     goToFloor(1);
   }, [goToFloor]);
 
+  /* ---- dash ativo: 1x por loop completo do Mix (16 passos), nao acumulavel ---- */
+  const triggerDash = useCallback(() => {
+    if (frozenRef.current || !dashReadyRef.current || dash.current.t > 0) return;
+    let dx = 0;
+    let dy = 0;
+    if (touchRef.current) {
+      dx = touchInput.current.move.x;
+      dy = touchInput.current.move.y;
+    } else {
+      const k = keys.current;
+      if (k["a"] || k["arrowleft"]) dx -= 1;
+      if (k["d"] || k["arrowright"]) dx += 1;
+      if (k["w"] || k["arrowup"]) dy -= 1;
+      if (k["s"] || k["arrowdown"]) dy += 1;
+    }
+    const len = Math.hypot(dx, dy);
+    if (len > 0.05) {
+      dx /= len;
+      dy /= len;
+    } else {
+      const lm = lastMove.current;
+      const lml = Math.hypot(lm.x, lm.y);
+      if (lml > 0.05) {
+        dx = lm.x / lml;
+        dy = lm.y / lml;
+      } else {
+        dx = Math.cos(aimAngle.current);
+        dy = Math.sin(aimAngle.current);
+      }
+    }
+    dashReadyRef.current = false;
+    dashStepsRef.current = 0;
+    setDashReady(false);
+    setDashProgress(0);
+    dash.current = { x: dx, y: dy, t: 0.18 };
+    playTrack("hat");
+  }, []);
+
   /* ---- input ---- */
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -1149,6 +1199,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       if (e.key.startsWith("Arrow") || [" ", "w", "a", "s", "d", "tab"].includes(k))
         e.preventDefault();
       if (deadRef.current) return;
+      if (k === "shift") triggerDash();
       if (k === "tab" || k === " ") {
         const inCombat = floorRef.current.rooms[roomIdRef.current]?.state === "COMBAT";
         if (!inCombat) setEditorOpen((v) => !v);
@@ -1165,7 +1216,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, []);
+  }, [triggerDash]);
 
   /* ---- inventario: usar consumivel e reciclar bloco ---- */
   const useConsumable = useCallback(
@@ -1363,26 +1414,36 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     }
 
     if (track.id === "hat") {
-      /* HAT A = Leque / A+ = Rajada de 5 | B = Dash / B+ = Dash Fantasma | C = Teleguiado / C+ = Enxame */
+      /* HAT A = Leque / A+ = Rajada de 5 | B = Impulso (Stride + flancos) / B+ = Turbo Fantasma | C = Teleguiado / C+ = Enxame */
       if (variant === 1) {
-        const mv = lastMove.current;
-        const len = Math.hypot(mv.x, mv.y);
-        const dx = len > 0.05 ? mv.x / len : f.x;
-        const dy = len > 0.05 ? mv.y / len : f.y;
-        dash.current = { x: dx, y: dy, t: rare ? 0.22 : 0.16 };
-        /* Vida fantasma exatamente enquanto o cursor estiver neste bloco */
-        grantGhostHp((rare ? 2 : 1) + capBonus, stepDur);
+        hatStrideT.current = rare ? 0.55 : 0.45;
+        hatStrideBonus.current = rare ? 1.6 : 1.4;
+        for (const off of [-0.55, 0.55]) {
+          shoot({
+            vx: Math.cos(a + off) * 660,
+            vy: Math.sin(a + off) * 660,
+            r: 4 * sMul,
+            dmg: (rare ? 3.5 : 2.5) * dMul,
+            life: 1.0,
+            shape: "diamond",
+          });
+        }
         if (rare) {
-          /* 3 pos-imagens que detonam em pequenos pulsos atras do jogador */
-          for (let i = 0; i < 3; i++) {
+          /* Turbo Fantasma: +1 Vida Fantasma no passo + 2 pos-imagens eletricas atras */
+          grantGhostHp(1 + capBonus, stepDur);
+          const mv = lastMove.current;
+          const len = Math.hypot(mv.x, mv.y);
+          const dx = len > 0.05 ? mv.x / len : f.x;
+          const dy = len > 0.05 ? mv.y / len : f.y;
+          for (let i = 1; i <= 2; i++) {
             blasts.current.push({
-              x: cx - dx * (i * 22),
-              y: cy - dy * (i * 22),
+              x: cx - dx * (i * 26),
+              y: cy - dy * (i * 26),
               t: 0,
               hit: new Set(),
               color: "#ffe23d",
-              dmg: 3 * dMul,
-              speed: 150,
+              dmg: 3.5 * dMul,
+              speed: 160,
               maxT: 0.3,
             });
           }
@@ -1672,6 +1733,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           () => {
             timers.delete(id);
             setCurrentStep(s);
+            if (!dashReadyRef.current) {
+              dashStepsRef.current = Math.min(STEPS, dashStepsRef.current + 1);
+              if (dashStepsRef.current >= STEPS) {
+                dashReadyRef.current = true;
+                setDashReady(true);
+                setDashProgress(1);
+              } else {
+                setDashProgress(dashStepsRef.current / STEPS);
+              }
+            }
             handleStep();
             if (!mutedRef.current) {
               patternRef.current.forEach((row, t) => {
@@ -1790,43 +1861,65 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         const l0 = Math.hypot(dx, dy);
         lastMove.current = { x: dx / l0, y: dy / l0 };
       }
-      /* Dash Hat: impulso curto */
-      if (dash.current.t > 0) {
-        dash.current.t = Math.max(0, dash.current.t - rawDt);
-        dx += dash.current.x * 3.2;
-        dy += dash.current.y * 3.2;
+      /* Dash ativo: impulso direcional rapido que nao atravessa paredes/objetos nem inimigos */
+      const isDashing = dash.current.t > 0;
+      if (isDashing && !frozen) {
+        dash.current.t = Math.max(0, dash.current.t - dt);
+        dx = dash.current.x * 3.6;
+        dy = dash.current.y * 3.6;
+      }
+      if (!frozen) {
+        hatStrideT.current = Math.max(0, hatStrideT.current - dt);
       }
       if (dx || dy) {
         const len = Math.hypot(dx, dy);
         if (len > 0.0001) {
-          const boost = Math.min(3.4, len);
+          const boost = isDashing ? 3.6 : Math.min(1, len);
           dx = (dx / len) * boost;
           dy = (dy / len) * boost;
           const bootsMul = 1 + 0.15 * Math.min(3, relicsRef.current.synth_boots ?? 0);
-          const moveMul =
-            (chillT.current > 0 ? 0.55 : 1) * (boostT.current > 0 ? 1.45 : 1) * bootsMul;
+          const strideMul = hatStrideT.current > 0 ? hatStrideBonus.current : 1;
+          const moveMul = isDashing
+            ? 1
+            : (chillT.current > 0 ? 0.55 : 1) *
+              (boostT.current > 0 ? 1.45 : 1) *
+              bootsMul *
+              strideMul;
           const half = SIZE / 2 - 3;
           const totalDx = dx * SPEED * moveMul * dt;
           const totalDy = dy * SPEED * moveMul * dt;
-          /* Sub-steps de no maximo 6px: impede atravessar paredes/fossos durante o Dash */
+          /* Sub-steps de no maximo 6px: impede atravessar paredes/objetos e testa colisao com inimigos no dash */
           const subSteps = Math.max(1, Math.ceil(Math.hypot(totalDx, totalDy) / 6));
           const stepX = totalDx / subSteps;
           const stepY = totalDy / subSteps;
           for (let i = 0; i < subSteps; i++) {
-            const nx = Math.min(Math.max(player.current.x + stepX, half), W - half);
-            if (
-              !solidFor(r, nx + Math.sign(stepX) * half, player.current.y + half * 0.6) &&
-              !solidFor(r, nx + Math.sign(stepX) * half, player.current.y - half * 0.6)
-            ) {
-              player.current.x = nx;
+            const tryX = Math.min(Math.max(player.current.x + stepX, half), W - half);
+            const tryY = Math.min(Math.max(player.current.y + stepY, half), H - half);
+            const canX =
+              !solidFor(r, tryX + Math.sign(stepX) * half, player.current.y + half * 0.6) &&
+              !solidFor(r, tryX + Math.sign(stepX) * half, player.current.y - half * 0.6);
+            const canY =
+              !solidFor(r, player.current.x + half * 0.6, tryY + Math.sign(stepY) * half) &&
+              !solidFor(r, player.current.x - half * 0.6, tryY + Math.sign(stepY) * half);
+            const nextX = canX ? tryX : player.current.x;
+            const nextY = canY ? tryY : player.current.y;
+
+            /* Se der dash contra um inimigo: para imediatamente e toma 1 hit */
+            if (isDashing) {
+              const bumped = r.enemies.find(
+                (e) =>
+                  e.spawnT <= 0 &&
+                  e.hp > 0 &&
+                  Math.hypot(nextX - e.x, nextY - e.y) < e.size / 2 + SIZE / 2 - 2,
+              );
+              if (bumped) {
+                dash.current.t = 0;
+                damagePlayer(1);
+                break;
+              }
             }
-            const ny = Math.min(Math.max(player.current.y + stepY, half), H - half);
-            if (
-              !solidFor(r, player.current.x + half * 0.6, ny + Math.sign(stepY) * half) &&
-              !solidFor(r, player.current.x - half * 0.6, ny + Math.sign(stepY) * half)
-            ) {
-              player.current.y = ny;
-            }
+            player.current.x = nextX;
+            player.current.y = nextY;
           }
         }
       }
@@ -1835,6 +1928,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         /* spikes */
         const under = tileAt(r, player.current.x, player.current.y);
 
+        const dashingNow = dash.current.t > 0;
+
         /* Plataformas de BPM: aceleram / desaceleram a musica */
         const targetMod = under === T.BPM_UP ? 20 : under === T.BPM_DOWN ? -20 : 0;
         if (targetMod !== bpmModRef.current) {
@@ -1842,15 +1937,15 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           setBpmMod(targetMod);
         }
 
-        /* Chao Reverso: inverte o sentido do beat enquanto estiver em cima */
-        const wantRev = under === T.REVERSE;
+        /* Chao Reverso: inverte o sentido do beat enquanto estiver em cima (ignorado durante dash) */
+        const wantRev = !dashingNow && under === T.REVERSE;
         if (wantRev !== reverseRef.current) {
           reverseRef.current = wantRev;
           setReverseBeat(wantRev);
         }
 
-        /* Chao de Estatica (Mute): silencia disparos do Mix enquanto estiver em cima */
-        const wantMute = under === T.MUTE;
+        /* Chao de Estatica (Mute): silencia disparos do Mix enquanto estiver em cima (ignorado durante dash) */
+        const wantMute = !dashingNow && under === T.MUTE;
         if (wantMute !== mutedRef.current) {
           mutedRef.current = wantMute;
           setMutedBeat(wantMute);
@@ -1864,8 +1959,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
 
         const hasSole = (relicsRef.current.insulated_sole ?? 0) > 0;
 
-        /* Espinhos: dano rapido (0.2s ao pisar, ou 0.45s com Sola Isolante) */
-        if (under === T.SPIKE) {
+        /* Espinhos: ignorados no trajeto do Dash, mas aplicam se parar em cima */
+        if (!dashingNow && under === T.SPIKE) {
           spikeT.current += dt;
           if (spikeT.current >= (hasSole ? 0.45 : 0.2)) {
             spikeT.current = -0.6;
@@ -1875,16 +1970,16 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           spikeT.current = 0;
         }
 
-        /* Chao Congelado: slow (-45%) por 5s (2.5s com Sola Isolante) */
-        if (under === T.ICE) chillT.current = hasSole ? 2.5 : 5;
+        /* Chao Congelado: ignorado no trajeto do Dash */
+        if (!dashingNow && under === T.ICE) chillT.current = hasSole ? 2.5 : 5;
         else chillT.current = Math.max(0, chillT.current - dt);
 
         /* Chao de Impulso: velocidade (+45%) por 3s mesmo apos sair do tile */
         if (under === T.BOOST) boostT.current = 3;
         else boostT.current = Math.max(0, boostT.current - dt);
 
-        /* Chao Acido: corrosao por 4s (2s com Sola Isolante) */
-        if (under === T.ACID) acidT.current = hasSole ? 2 : 4;
+        /* Chao Acido: ignorado no trajeto do Dash */
+        if (!dashingNow && under === T.ACID) acidT.current = hasSole ? 2 : 4;
         if (acidT.current > 0) {
           acidT.current = Math.max(0, acidT.current - dt);
           acidTick.current += dt;
@@ -2824,6 +2919,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           if (s.hostile) {
             if (
               shield.current <= 0 &&
+              dash.current.t <= 0 &&
               Math.hypot(s.x - player.current.x, s.y - player.current.y) < SIZE / 2 + s.r
             ) {
               damagePlayer(s.dmg);
@@ -2891,6 +2987,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             if (
               !b.hit.has("player") &&
               shield.current <= 0 &&
+              dash.current.t <= 0 &&
               Math.hypot(player.current.x - b.x, player.current.y - b.y) < rad
             ) {
               b.hit.add("player");
@@ -3542,6 +3639,23 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         ctx.restore();
       }
 
+      if (dash.current.t > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.65;
+        ctx.strokeStyle = "#2ec8ff";
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = "#2ec8ff";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(player.current.x, player.current.y);
+        ctx.lineTo(
+          player.current.x - dash.current.x * 36,
+          player.current.y - dash.current.y * 36,
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (shield.current > 0 || ghostHpRef.current > 0) {
         ctx.save();
         ctx.globalAlpha = ghostHpRef.current > 0 ? 0.85 : Math.min(1, shield.current * 2);
@@ -3613,11 +3727,19 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               NEON DUNGEON
             </h1>
             <p className="mt-2 font-pixel text-[7px] leading-relaxed text-muted-foreground">
-              WASD move · Mouse mira · TAB editor · I inv · P pausa · Sala {cur?.type ?? "?"} ·{" "}
-              {roomState}
+              WASD move · SHIFT dash · Mouse mira · TAB editor · I inv · P pausa · Sala{" "}
+              {cur?.type ?? "?"} · {roomState}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={triggerDash}
+              disabled={!dashReady}
+              className="rounded-sm border border-neon-cyan bg-neon-cyan/10 px-3 py-2 font-pixel text-[9px] uppercase text-neon-cyan disabled:opacity-40"
+            >
+              {dashReady ? "» DASH" : `» ${Math.round(dashProgress * 100)}%`}
+            </button>
             <button
               type="button"
               onClick={() => setInvOpen(true)}
@@ -3694,6 +3816,14 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               orientation={orientation}
               input={touchInput}
               enabled={!frozenRef.current}
+              dashReady={dashReady}
+              dashProgress={dashProgress}
+              onDash={triggerDash}
+              quickItemIcon={consumables[0] ? getConsumable(consumables[0]).icon : undefined}
+              quickItemColor={consumables[0] ? getConsumable(consumables[0]).color : undefined}
+              onQuickItem={() => {
+                if (consumables.length > 0) useConsumable(0);
+              }}
             />
             <MobileHUD
               hp={hp}
