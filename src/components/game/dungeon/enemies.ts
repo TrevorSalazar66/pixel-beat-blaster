@@ -146,20 +146,20 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "pentagon_ambusher",
     name: "Pentágono Guardião",
-    hpBase: 115,
+    hpBase: 120,
     damageBase: 1,
     speed: 0.95,
     behavior: "PENTAGON_AMBUSH",
     fireRate: 1.35,
     color: "#c8ff3d",
-    shape: "circle",
+    shape: "pentagon",
     innerShape: "hexagon",
     variant: true,
   },
   {
     id: "semi_boss_prism",
     name: "Prisma Ressonante",
-    hpBase: 125,
+    hpBase: 130,
     damageBase: 1,
     speed: 1.05,
     behavior: "SEMI_BOSS_PRISM",
@@ -172,11 +172,11 @@ export const ENEMY_DEFS: EnemyDef[] = [
   {
     id: "semi_boss_core",
     name: "Núcleo Overclock",
-    hpBase: 135,
+    hpBase: 140,
     damageBase: 2,
-    speed: 1.15,
+    speed: 1.1,
     behavior: "SEMI_BOSS_CORE",
-    fireRate: 1.7,
+    fireRate: 2.0,
     color: "#ffaa00",
     shape: "circle",
     innerShape: "triangle",
@@ -516,4 +516,28 @@ export type Enemy = {
   blinkTarget?: { x: number; y: number; stepsLeft: number } | null;
   /** pulso visual sincronizado ao beat (Siren / Caixa Infectada) */
   pulseFx?: number;
+  /** se e um Pentagono de emboscada em sala normal (85 HP, 44px, REVERSE 8 passos) */
+  isAmbush?: boolean;
+  /** contador de loops de 16 passos para ciclos de 2 loops (Pentagono / Prisma) */
+  loopCount?: number;
+  /** passos restantes de REVERSE imposto pelo Pentagono */
+  reverseSteps?: number;
+  /** aviso visual nos passos 14-15 antes de inverter o Mix */
+  reverseWarn?: boolean;
+  /** 2 miras laser convergentes do Pentagono Guardiao */
+  dualLocks?: { x: number; y: number }[] | null;
+  /** 2 bombas sonoras do Pentagono (passo 8 -> detonacao no passo 12, raio 64px) */
+  sonicBombs?: { x: number; y: number; stepsLeft: number }[];
+  /** rotacao de eixo (+45deg) do Prisma Ressonante ao receber explosao/Synth */
+  prismRotOffset?: number;
+  /** telegraph passos 12-15 do Pulso de Refracao do Prisma */
+  prismChargeSteps?: number;
+  /** carga 0..100 do Nucleo Overclock (enche com blocos disparados no Mix) */
+  overclockCharge?: number;
+  /** passos restantes no estado Overclock (16 passos) */
+  overclockSteps?: number;
+  /** passos restantes na Janela de Exaustao (12 passos: vel 0.4, +35% dano) */
+  exhaustSteps?: number;
+  /** telegraph de 0.55s da investida OFFBEAT do Nucleo Overclock */
+  dashTeleT?: number;
 };

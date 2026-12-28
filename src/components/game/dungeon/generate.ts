@@ -256,8 +256,8 @@ export type FloorOptions = {
 };
 
 export function generateFloor(level: number, opts: FloorOptions = {}): Floor {
-  /* Minimo de 6 salas (B1–B3), somando +1 sala a cada 3 andares (ate o limite da grade 5x5) */
-  const target = Math.min(GRID * GRID, 6 + Math.floor(Math.max(0, level - 1) / 3));
+  /* Minimo de 6 salas (B1–B3), somando +1 sala a cada 3 andares (teto de 18 salas na grade 5x5) */
+  const target = Math.min(18, 6 + Math.floor(Math.max(0, level - 1) / 3));
   const portalTier = getPortalTier(level);
   const cells = new Map<string, { x: number; y: number }>();
   let cx = 2;
@@ -524,7 +524,7 @@ export function makeEnemy(
           ? 48
           : 64
       : def.id === "pentagon_ambusher"
-        ? 46
+        ? 44
         : def.id === "infected_speaker"
           ? 42
           : def.id === "bass_dropper" || def.id === "bass_dropper_quake"
@@ -568,10 +568,14 @@ export function spawnEliteWave(
     }
   }
   const out: Enemy[] = [];
+  let hasSiren = false;
+  const nonSirenVariants = VARIANT_ENEMY_IDS.filter((v) => v !== "siren_healer");
   for (let i = 0; i < count; i++) {
     if (!spots.length) break;
     const s = spots.splice(Math.floor(Math.random() * spots.length), 1)[0]!;
-    const id = VARIANT_ENEMY_IDS[Math.floor(Math.random() * VARIANT_ENEMY_IDS.length)]!;
+    const pool = hasSiren ? nonSirenVariants : VARIANT_ENEMY_IDS;
+    const id = pool[Math.floor(Math.random() * pool.length)]!;
+    if (id === "siren_healer") hasSiren = true;
     const e = makeEnemy(id, s.x, s.y, level, false, enemyMult);
     e.maxHp = Math.round(e.maxHp * 1.35);
     e.hp = e.maxHp;
@@ -648,10 +652,19 @@ export function spawnEnemies(room: Room, level: number, opts: FloorOptions = {})
     out.push(makeEnemy("infected_speaker", s.x, s.y, level, false, mult));
   }
 
+  let hasSiren = false;
   for (let i = 0; i < n; i++) {
     if (!spots.length) break;
     const s = spots.splice(Math.floor(Math.random() * spots.length), 1)[0]!;
-    const id = rollEnemyId(level);
+    let id = rollEnemyId(level);
+    /* Limite de no maximo 1 Siren (suporte ou curandeira) ativa simultaneamente por sala */
+    for (let tries = 0; tries < 8 && hasSiren && (id === "siren_support" || id === "siren_healer"); tries++) {
+      id = rollEnemyId(level);
+    }
+    if (hasSiren && (id === "siren_support" || id === "siren_healer")) {
+      id = "chaser_neon";
+    }
+    if (id === "siren_support" || id === "siren_healer") hasSiren = true;
     out.push(makeEnemy(id, s.x, s.y, level, false, mult));
   }
   return out;
