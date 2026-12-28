@@ -10,6 +10,7 @@ import {
   rollEnemyId,
   scaledDamage,
   scaledHp,
+  scaledSpeedMult,
   type Enemy,
 } from "./enemies";
 
@@ -513,7 +514,7 @@ export function makeEnemy(
     hp,
     maxHp: hp,
     damage: Math.max(1, Math.round(scaledDamage(def.damageBase, level) * enemyMult)),
-    speed: def.speed * 26 * enemyMult,
+    speed: def.speed * 26 * scaledSpeedMult(level) * enemyMult,
     behavior: def.behavior,
     color: def.color,
     size: boss
@@ -544,7 +545,7 @@ export function makeEnemy(
     dvx: 0,
     dvy: 0,
     ang: Math.random() * Math.PI * 2,
-    bspeed: 150 * enemyMult,
+    bspeed: 150 * scaledSpeedMult(level) * enemyMult,
     splits: 0,
   };
 }

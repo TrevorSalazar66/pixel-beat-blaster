@@ -55,14 +55,19 @@ import {
   AMBUSH_CHANCE,
   BIG_BOSS_ID,
   BOSS_IDS,
+  ELITE_NEON_PALETTE,
   MAX_ENEMIES_PER_ROOM,
   SEMI_BOSS_IDS,
   SPAWNER_ACTIVE_LIMIT,
   SPAWNER_BUDGET,
+  applyEnemyFreeze,
+  applyEnemyMark,
+  applyEnemySlow,
   getDef,
   rollEnemyId,
   scaledDamage,
   scaledHp,
+  scaledSpeedMult,
   type Enemy,
 } from "./dungeon/enemies";
 import { FORGE_INPUT, FORGE_PLUS_CHANCE, FORGE_VARIANT_CHANCE, forgeFee } from "./dungeon/shop";
@@ -93,6 +98,12 @@ const H = ROOM_H * TILE;
 const SIZE = 28;
 const SPEED = 190;
 const START_HP = 3;
+const BASE_BPM = 120;
+const MIN_BPM = 40;
+const MAX_SHOP_BPM = 200;
+const MAX_EFFECTIVE_BPM = 240;
+const clampEffectiveBpm = (base: number, mod: number, od: boolean) =>
+  Math.min(MAX_EFFECTIVE_BPM, Math.max(MIN_BPM, base + mod + (od ? 25 : 0)));
 
 /** Traca um poligono regular centrado em (x,y) com raio r. */
 function polyPath(
@@ -437,8 +448,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const touchRef = useRef(false);
   touchRef.current = touchMode === true;
   const fireCd = useRef(0);
+  const baseBpmRef = useRef(bpm);
+  baseBpmRef.current = bpm;
   const bpmRef = useRef(bpm);
-  bpmRef.current = bpm + bpmMod + (overdriveActive ? 25 : 0);
+  bpmRef.current = clampEffectiveBpm(bpm, bpmMod, overdriveActive);
+  const eliteBeatStep = useRef(0);
+  const eliteBeatPulse = useRef(0);
   const maxHpRef = useRef(START_HP);
   const bpmModRef = useRef(0);
   bpmModRef.current = bpmMod;
@@ -951,7 +966,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const ensureShopStock = useCallback((r: Room) => {
     if (r.type !== "SHOP" || shopStocks.current[r.id]) return;
     shopStocks.current[r.id] = {
-      offers: generateShopOffers(floorRef.current.level, relicsRef.current),
+      offers: generateShopOffers(floorRef.current.level, relicsRef.current, baseBpmRef.current),
       rerolls: 0,
     };
   }, []);
@@ -1314,6 +1329,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         setShopMsg(`Mochila de itens cheia (${MAX_CONSUMABLES}/${MAX_CONSUMABLES}).`);
         return;
       }
+      if (offer.kind === "bpm" && baseBpmRef.current >= MAX_SHOP_BPM) {
+        setShopMsg(`BPM máximo de compra atingido (${MAX_SHOP_BPM} BPM).`);
+        return;
+      }
       const infCoins = !!cheatsRef.current.CM7;
       if (!infCoins && coinsRef.current < offer.cost) {
         setShopMsg("Notas douradas insuficientes.");
@@ -1342,7 +1361,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           setHp((h) => h + 1);
         }
       } else if (offer.kind === "bpm") {
-        setBpm((b) => b + 10);
+        setBpm((b) => Math.min(MAX_SHOP_BPM, b + 10));
       }
       setShopMsg(`Comprado: ${offer.name}`);
       setShopTick((t) => t + 1);
@@ -1362,7 +1381,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     }
     if (!infCoins) addCoins(-cost);
     stock.rerolls += 1;
-    stock.offers = generateShopOffers(floorRef.current.level, relicsRef.current);
+    stock.offers = generateShopOffers(floorRef.current.level, relicsRef.current, baseBpmRef.current);
     setShopMsg("Vitrine atualizada!");
     setShopTick((t) => t + 1);
     playTrack("hat");
@@ -1407,14 +1426,14 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     const f = { x: Math.cos(a), y: Math.sin(a) };
     const r = room();
 
-    /* Piso Amplificador + Reliquia Pre-Amp + Bateria Overdrive */
+    /* Piso Amplificador (2x) x (1 + 15% Pre-Amp ate 4 stacks + 30% Overdrive aditivos) */
     const amp = tileAt(r, cx, cy) === T.AMPLIFIER;
-    const preampMul = 1 + 0.15 * (relicsRef.current.preamp ?? 0);
-    const odMul = overdriveT.current > 0 ? 1.3 : 1;
-    const dMul = (amp ? 2 : 1) * preampMul * odMul;
+    const preampStacks = Math.min(4, relicsRef.current.preamp ?? 0);
+    const dmgBonusMul = 1 + 0.15 * preampStacks + (overdriveT.current > 0 ? 0.3 : 0);
+    const dMul = (amp ? 2 : 1) * dmgBonusMul;
     const sMul = amp ? 2 : 1;
     const capBonus = Math.min(3, relicsRef.current.rhythm_capacitor ?? 0);
-    const stepDur = 60 / Math.max(40, bpmRef.current) / 4 / settingsRef.current.gameSpeed;
+    const stepDur = 60 / Math.min(MAX_EFFECTIVE_BPM, Math.max(MIN_BPM, bpmRef.current)) / 4 / settingsRef.current.gameSpeed;
 
     const shoot = (opts: Partial<Shot> & { vx: number; vy: number }) => {
       if (shots.current.length >= 140) return;
@@ -1624,7 +1643,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   /* ---- passo do sequenciador: inimigos ritmicos ---- */
   const handleStep = useCallback(() => {
     const r = room();
-    if (frozenRef.current || r.state !== "COMBAT") return;
+    if (frozenRef.current) return;
+    eliteBeatStep.current += 1;
+    eliteBeatPulse.current = 1;
+    if (r.state !== "COMBAT") return;
     const alive = r.enemies.filter(
       (e) => e.behavior !== "INFECTED_SPEAKER_SPAWNER" && e.hp > 0,
     ).length;
@@ -1690,7 +1712,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             hp,
             maxHp: hp,
             damage: Math.max(1, Math.round(scaledDamage(def.damageBase, lvl) * mult)),
-            speed: def.speed * 26 * mult,
+            speed: def.speed * 26 * scaledSpeedMult(lvl) * mult,
             behavior: def.behavior,
             color: def.color,
             size,
@@ -1762,7 +1784,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     if (!running || paused || mapOpen || invOpen || shopOpen || bossIntro || dead || transition)
       return;
     const ac = getAudio();
-    const effectiveBpm = Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0));
+    const effectiveBpm = clampEffectiveBpm(bpm, bpmMod, overdriveActive);
     const stepDur = 60 / effectiveBpm / 4 / settings.gameSpeed;
     let next = ac.currentTime + 0.06;
     let step = 0;
@@ -1931,6 +1953,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       }
       if (!frozen) {
         hatStrideT.current = Math.max(0, hatStrideT.current - dt);
+        eliteBeatPulse.current = Math.max(0, eliteBeatPulse.current - dt * 5);
       }
       if (dx || dy) {
         const len = Math.hypot(dx, dy);
@@ -2192,6 +2215,9 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             e.stun -= dt;
             continue;
           }
+          if ((e.ccImmuneT ?? 0) > 0) {
+            e.ccImmuneT = Math.max(0, (e.ccImmuneT ?? 0) - dt);
+          }
           const flying = e.behavior === "FLY_IGNORES_CHASMS" || e.behavior === "FLY_TELEPORT_BLINK";
           if (!flying) {
             const eTile = tileAt(cur, e.x, e.y);
@@ -2210,7 +2236,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             }
           }
           if ((e.chillT ?? 0) > 0) e.chillT = Math.max(0, (e.chillT ?? 0) - dt);
-          if ((e.slowT ?? 0) > 0) e.slowT = Math.max(0, (e.slowT ?? 0) - dt);
+          if ((e.slowT ?? 0) > 0) {
+            e.slowT = Math.max(0, (e.slowT ?? 0) - dt);
+            if (e.slowT <= 0) delete e.slowMul;
+          }
           if ((e.boostT ?? 0) > 0) e.boostT = Math.max(0, (e.boostT ?? 0) - dt);
           if ((e.markT ?? 0) > 0) {
             e.markT = Math.max(0, (e.markT ?? 0) - dt);
@@ -2243,7 +2272,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           }
           const eStatusMul =
             ((e.chillT ?? 0) > 0 ? 0.55 : 1) *
-            ((e.slowT ?? 0) > 0 ? 0.75 : 1) *
+            ((e.slowT ?? 0) > 0 ? (e.slowMul ?? 0.75) : 1) *
             ((e.boostT ?? 0) > 0 ? 1.45 : 1);
           const spd = (e.behavior === "SIREN_SPEED_AURA" ? 1 : auraMul) * eStatusMul;
           const ex = player.current.x - e.x;
@@ -2994,8 +3023,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                 const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
                 e.hp -= s.dmg * markMul;
                 e.hitFlash = 0.15;
-                if (s.slow) e.slowT = Math.max(e.slowT ?? 0, s.slow);
-                if (s.freeze && e.stun <= 0) e.stun = s.freeze;
+                if (s.slow) applyEnemySlow(e, s.slow);
+                if (s.freeze) applyEnemyFreeze(e, s.freeze);
                 if (s.explode) {
                   blasts.current.push({
                     x: s.x,
@@ -3062,12 +3091,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
                 const markMul = (e.markT ?? 0) > 0 ? 1 + (e.markBonus ?? 0) : 1;
                 e.hp -= (b.dmg ?? 4) * markMul;
                 e.hitFlash = 0.15;
-                if (b.slow) e.slowT = Math.max(e.slowT ?? 0, b.slow);
-                if (b.freeze && e.stun <= 0) e.stun = b.freeze;
+                if (b.slow) applyEnemySlow(e, b.slow);
+                if (b.freeze) applyEnemyFreeze(e, b.freeze);
                 if (b.markT) {
-                  e.markT = Math.max(e.markT ?? 0, b.markT);
-                  e.markBonus = Math.max(e.markBonus ?? 0, b.markBonus ?? 0.4);
-                  if (b.markExplode) e.markExplode = true;
+                  applyEnemyMark(e, b.markT, b.markBonus ?? 0.4, !!b.markExplode);
                 }
               }
             }
@@ -3572,6 +3599,20 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           ctx.restore();
         }
 
+        /* Regra Universal da Silhueta de Elite (double-stroke pulsando em neon no beat) */
+        if (def.variant) {
+          const eliteColor =
+            ELITE_NEON_PALETTE[eliteBeatStep.current % ELITE_NEON_PALETTE.length]!;
+          ctx.save();
+          ctx.strokeStyle = eliteColor;
+          ctx.shadowBlur = 12 + eliteBeatPulse.current * 8;
+          ctx.shadowColor = eliteColor;
+          ctx.lineWidth = 1.5 + eliteBeatPulse.current * 1.0;
+          ctx.globalAlpha = 0.75 + eliteBeatPulse.current * 0.25;
+          drawShape(ctx, shape, e.x, e.y, e.size / 2 + 3.5, rot, "stroke");
+          ctx.restore();
+        }
+
         /* Indicador visual de Marca (Snare C / C+) */
         if ((e.markT ?? 0) > 0) {
           ctx.save();
@@ -3952,7 +3993,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         <Sequencer
           pattern={pattern}
           currentStep={currentStep}
-          bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
+          bpm={clampEffectiveBpm(bpm, bpmMod, overdriveActive)}
           compact={landscapeTouch}
           reversed={reverseBeat}
           muted={mutedBeat}
@@ -4010,7 +4051,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             maxHp={maxHp}
             coins={coins}
             kills={kills}
-            bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
+            bpm={clampEffectiveBpm(bpm, bpmMod, overdriveActive)}
             notesCount={countNotes(pattern)}
             revealMap={!!cheats.CM2}
             infiniteCoins={!!cheats.CM7}
@@ -4050,7 +4091,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
           <SequencerEditor
             pattern={pattern}
             inventory={blockInv}
-            bpm={Math.max(40, bpm + bpmMod + (overdriveActive ? 25 : 0))}
+            bpm={clampEffectiveBpm(bpm, bpmMod, overdriveActive)}
             currentStep={currentStep}
             infiniteBlocks={!!cheats.CM1}
             onPlace={placeBlock}

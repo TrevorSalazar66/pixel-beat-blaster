@@ -23,8 +23,20 @@ export type Behavior =
   | "SEMI_BOSS_PRISM"
   | "SEMI_BOSS_CORE";
 
-/** Forma desenhada do inimigo (Codex Visual). */
+/**
+ * Forma desenhada do inimigo (Codex Visual — 5 formas oficiais):
+ * - triangle: Rapido / Perseguidor / Investida
+ * - square: Estatico / Tanque / Estrutura Pesada
+ * - hexagon: Atirador / Artilharia / Laser
+ * - circle: Multiplos Padroes / Ricochete / Suporte
+ * - pentagon: Anomalia / Emboscador (fora do padrao normal da sala)
+ */
 export type EnemyShape = "square" | "circle" | "triangle" | "hexagon" | "pentagon";
+
+export type EnemyTier = "common" | "elite" | "semiboss" | "boss" | "bigboss";
+
+/** Paleta neon fixa que alterna no contorno externo de Elites a cada beat (handleStep). */
+export const ELITE_NEON_PALETTE = ["#00ffcc", "#ffe23d", "#ff3df0", "#00e5ff"] as const;
 
 export type EnemyDef = {
   id: string;
@@ -328,9 +340,74 @@ export const rollEnemyId = (floor: number) =>
 
 export const getDef = (id: string) => ENEMY_DEFS.find((e) => e.id === id) ?? ENEMY_DEFS[0]!;
 
-/** Escalamento de vida ajustado para ciclos de 5 e 15 andares. */
+/** Retorna o tier hierarquico do inimigo (usado para CC, Marca e Codex Visual). */
+export function getEnemyTier(defId: string): EnemyTier {
+  if (defId === BIG_BOSS_ID) return "bigboss";
+  if (BOSS_IDS.includes(defId)) return "boss";
+  if (SEMI_BOSS_IDS.includes(defId)) return "semiboss";
+  if (getDef(defId).variant) return "elite";
+  return "common";
+}
+
+/** Nova curva composta suave de HP por andar: round(base * 1.14^(andar - 1)). */
 export const scaledHp = (base: number, floor: number) =>
-  Math.round(base * (1 + (floor - 1) * 0.16));
+  Math.round(base * Math.pow(1.14, Math.max(0, floor - 1)));
+
+/** Escalamento de velocidade desacoplado do HP: min(1.45, 1 + (andar - 1) * 0.03). */
+export const scaledSpeedMult = (floor: number) =>
+  Math.min(1.45, 1 + Math.max(0, floor - 1) * 0.03);
+
+/** Aplica Slow (Snare A/A+) respeitando a matriz de resistencia por tier. */
+export function applyEnemySlow(e: Enemy, baseDuration: number) {
+  const tier = getEnemyTier(e.defId);
+  if (tier === "bigboss") return;
+  if (tier === "boss") {
+    e.slowT = Math.max(e.slowT ?? 0, baseDuration * 0.4); // 0.8s
+    e.slowMul = Math.min(e.slowMul ?? 1, 0.9375); // 25% da forca (-6.25% vel)
+    return;
+  }
+  if (tier === "semiboss") {
+    e.slowT = Math.max(e.slowT ?? 0, baseDuration * 0.6); // 1.2s
+    e.slowMul = Math.min(e.slowMul ?? 1, 0.875); // 50% da forca (-12.5% vel)
+    return;
+  }
+  e.slowT = Math.max(e.slowT ?? 0, baseDuration); // 2.0s
+  e.slowMul = Math.min(e.slowMul ?? 1, 0.75); // 100% da forca (-25% vel)
+}
+
+/** Aplica Freeze (Snare A+) respeitando a matriz de resistencia e cooldown interno anti-permastun. */
+export function applyEnemyFreeze(e: Enemy, baseDuration: number) {
+  if (baseDuration <= 0 || e.stun > 0) return;
+  const tier = getEnemyTier(e.defId);
+  if (tier === "bigboss") return;
+  if ((e.ccImmuneT ?? 0) > 0) return;
+  if (tier === "boss") {
+    e.stun = 0.08; // micro-stutter
+    e.ccImmuneT = 4.0; // 4.0s de imunidade apos descongelar
+    return;
+  }
+  if (tier === "semiboss") {
+    e.stun = 0.2;
+    e.ccImmuneT = 2.5; // 2.5s de imunidade apos descongelar
+    return;
+  }
+  e.stun = baseDuration; // 0.45s
+}
+
+/** Aplica Marca (Snare C / C+): +40%/+65% em Comuns/Elites/Semi-Boss; +25%/+40% em Boss/Big Boss. */
+export function applyEnemyMark(
+  e: Enemy,
+  baseDuration: number,
+  baseBonus: number,
+  explode: boolean,
+) {
+  const tier = getEnemyTier(e.defId);
+  const isMajorBoss = tier === "boss" || tier === "bigboss";
+  const bonus = isMajorBoss ? (baseBonus >= 0.6 ? 0.4 : 0.25) : baseBonus;
+  e.markT = Math.max(e.markT ?? 0, baseDuration);
+  e.markBonus = Math.max(e.markBonus ?? 0, bonus);
+  if (explode) e.markExplode = true;
+}
 
 /** Vida maxima garantida do jogador ao entrar no andar (3 inicial + 1 a cada 5 andares vencidos). */
 export const guaranteedMaxHp = (floor: number) => 3 + Math.floor(Math.max(0, floor - 1) / 5);
@@ -395,8 +472,12 @@ export type Enemy = {
   splits?: number;
   /** tempo restante congelado (Chao Congelado: slow por 5s) */
   chillT?: number;
-  /** desaceleracao leve por blocos do Mix (-25% velocidade, sem repulsao) */
+  /** desaceleracao leve por blocos do Mix */
   slowT?: number;
+  /** multiplicador de velocidade do slow ativo (varia por tier) */
+  slowMul?: number;
+  /** cooldown interno de imunidade a novo freeze apos descongelar (anti-permastun) */
+  ccImmuneT?: number;
   /** marca do Snare C / C+ (recebe +40% ou +65% de dano) */
   markT?: number;
   markBonus?: number;

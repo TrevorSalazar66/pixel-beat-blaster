@@ -123,11 +123,12 @@ export const RELIC_DEFS: RelicDef[] = [
   {
     id: "preamp",
     name: "Pré-Amp Portátil",
-    desc: "+15% de dano global em todas as trilhas do Mix (acumulável).",
+    desc: "+15% de dano global em todas as trilhas do Mix (até 4×, aditivo com Overdrive).",
     cost: 24,
     color: "#ff3df0",
     icon: "▲",
     stackable: true,
+    maxStacks: 4,
   },
   {
     id: "synth_boots",
@@ -232,10 +233,11 @@ export type ShopOffer =
 
 let offerUid = 0;
 
-/** Gera vitrine de 4 itens balanceados: 1 Consumivel, 1 Bloco (B/C ou +), 1 Reliquia, 1 Melhoria (BPM ou Coracao raro). */
+/** Gera vitrine de 4 itens balanceados: 1 Consumivel, 1 Bloco (B/C ou +), 1 Reliquia, 1 Melhoria (BPM ate 200 ou Coracao raro). */
 export function generateShopOffers(
   level: number,
   ownedRelics: Partial<Record<RelicId, number>>,
+  currentBpm = 120,
 ): ShopOffer[] {
   const offers: ShopOffer[] = [];
 
@@ -284,7 +286,7 @@ export function generateShopOffers(
     if (r.maxStacks && count >= r.maxStacks) return false;
     return true;
   });
-  const relPool = availRelics.length > 0 ? availRelics : [getRelic("preamp")];
+  const relPool = availRelics.length > 0 ? availRelics : [getRelic("synth_heart")];
   const rel = relPool[Math.floor(Math.random() * relPool.length)]!;
   offers.push({
     uid: `o${offerUid++}`,
@@ -298,8 +300,8 @@ export function generateShopOffers(
     sold: false,
   });
 
-  // 4. Melhoria (35% chance de Coracao Sintetico raro +1 HP Max; 65% BPM +10)
-  if (Math.random() < 0.35) {
+  // 4. Melhoria (Coracao Sintetico raro +1 HP Max; ou BPM +10 ate o teto de 200 BPM)
+  if (currentBpm >= 200 || Math.random() < 0.35) {
     const heart = getRelic("synth_heart");
     offers.push({
       uid: `o${offerUid++}`,
@@ -317,7 +319,7 @@ export function generateShopOffers(
       uid: `o${offerUid++}`,
       kind: "bpm",
       name: "BPM +10",
-      desc: "Aumenta permanentemente o ritmo da run em +10 BPM.",
+      desc: "Aumenta permanentemente o ritmo da run em +10 BPM (máx. 200 BPM).",
       cost: scaledPrice(15, level),
       color: "#ffe23d",
       icon: "♫",
