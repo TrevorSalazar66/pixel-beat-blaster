@@ -21,6 +21,7 @@ import { SequencerEditor } from "./SequencerEditor";
 import { HUD } from "./HUD";
 import { MapModal } from "./MapModal";
 import {
+  ALL_BLOCK_SPECS,
   STEPS,
   TRACKS,
   blockKey,
@@ -76,7 +77,9 @@ import {
   rerollPrice,
   sellBlockValue,
   sellConsumableValue,
+  totalConsumables,
   type ConsumableId,
+  type ConsumableInventory,
   type RelicId,
   type ShopOffer,
 } from "./dungeon/items";
@@ -283,7 +286,15 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const [shopOpen, setShopOpen] = useState(false);
   const [shopMsg, setShopMsg] = useState<string | null>(null);
   const [, setShopTick] = useState(0);
-  const [consumables, setConsumables] = useState<ConsumableId[]>([]);
+  const [consumables, setConsumables] = useState<ConsumableInventory>({});
+  const consumablesRef = useRef<ConsumableInventory>({});
+  consumablesRef.current = consumables;
+  const [quickSlots, setQuickSlots] = useState<[ConsumableId | null, ConsumableId | null]>([
+    null,
+    null,
+  ]);
+  const quickSlotsRef = useRef<[ConsumableId | null, ConsumableId | null]>([null, null]);
+  quickSlotsRef.current = quickSlots;
   const [relics, setRelics] = useState<Partial<Record<RelicId, number>>>({});
   const relicsRef = useRef<Partial<Record<RelicId, number>>>({});
   relicsRef.current = relics;
@@ -336,6 +347,28 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     const def = findCheat(code);
     if (!def) return;
     runCheatedRef.current = true;
+
+    if (def.code === "CM11") {
+      const nextCons: ConsumableInventory = {};
+      for (const c of CONSUMABLE_DEFS) nextCons[c.id] = 999;
+      consumablesRef.current = nextCons;
+      setConsumables(nextCons);
+
+      const nextRelics: Partial<Record<RelicId, number>> = {};
+      for (const r of RELIC_DEFS) nextRelics[r.id] = 999;
+      relicsRef.current = nextRelics;
+      setRelics(nextRelics);
+
+      const nextBlocks: BlockInventory = {};
+      for (const t of TRACKS) {
+        for (const spec of ALL_BLOCK_SPECS) {
+          nextBlocks[blockKey(t.id, spec.variant, spec.rare)] = 999;
+        }
+      }
+      blockInvRef.current = nextBlocks;
+      setBlockInv(nextBlocks);
+      return "CM11: Todos os itens, relíquias e blocos adicionados (x999)!";
+    }
 
     if (def.code === "CM3" || def.code === "CM4") {
       const targetType = def.code === "CM3" ? "SHOP" : "FORGE";
@@ -997,15 +1030,18 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             }
 
             const cons = CONSUMABLE_DEFS[Math.floor(Math.random() * CONSUMABLE_DEFS.length)]!;
-            setConsumables((prev) => {
-              if (prev.length < MAX_CONSUMABLES) {
-                notes.push(cons.name);
-                return [...prev, cons.id];
-              }
+            if (totalConsumables(consumablesRef.current) < MAX_CONSUMABLES) {
+              const nextCons: ConsumableInventory = {
+                ...consumablesRef.current,
+                [cons.id]: (consumablesRef.current[cons.id] ?? 0) + 1,
+              };
+              consumablesRef.current = nextCons;
+              setConsumables(nextCons);
+              notes.push(cons.name);
+            } else {
               addCoins(10);
               notes.push("+10 ♪");
-              return prev;
-            });
+            }
 
             if (Math.random() < 0.2) {
               notes.push(`Relíquia: ${grantRandomRelic(false)}`);
@@ -1103,7 +1139,10 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   const restart = useCallback(() => {
     blockInvRef.current = emptyBlockInv();
     setBlockInv(emptyBlockInv());
-    setConsumables([]);
+    consumablesRef.current = {};
+    setConsumables({});
+    quickSlotsRef.current = [null, null];
+    setQuickSlots([null, null]);
     relicsRef.current = {};
     setRelics({});
     overdriveT.current = 0;
@@ -1200,6 +1239,8 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
         e.preventDefault();
       if (deadRef.current) return;
       if (k === "shift") triggerDash();
+      if (k === "1" && quickSlotsRef.current[0]) useConsumable(quickSlotsRef.current[0]);
+      if (k === "2" && quickSlotsRef.current[1]) useConsumable(quickSlotsRef.current[1]);
       if (k === "tab" || k === " ") {
         const inCombat = floorRef.current.rooms[roomIdRef.current]?.state === "COMBAT";
         if (!inCombat) setEditorOpen((v) => !v);
@@ -1218,12 +1259,15 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
     };
   }, [triggerDash]);
 
-  /* ---- inventario: usar consumivel e reciclar bloco ---- */
+  /* ---- inventario: usar consumivel, atribuir atalho e reciclar bloco ---- */
   const useConsumable = useCallback(
-    (index: number) => {
-      const id = consumables[index];
-      if (!id) return;
-      setConsumables((prev) => prev.filter((_, i) => i !== index));
+    (id: ConsumableId) => {
+      const cur = consumablesRef.current[id] ?? 0;
+      if (cur <= 0) return;
+      const next: ConsumableInventory = { ...consumablesRef.current, [id]: cur - 1 };
+      if ((next[id] ?? 0) <= 0) delete next[id];
+      consumablesRef.current = next;
+      setConsumables(next);
       if (id === "heal_cell") {
         setHp((h) => Math.min(h + 1, maxHpRef.current));
       } else if (id === "overdrive_battery") {
@@ -1237,8 +1281,17 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       }
       playTrack("synth");
     },
-    [consumables, grantGhostHp],
+    [grantGhostHp],
   );
+
+  const assignQuickSlot = useCallback((slotIndex: 0 | 1, id: ConsumableId | null) => {
+    setQuickSlots((prev) => {
+      const next: [ConsumableId | null, ConsumableId | null] = [prev[0], prev[1]];
+      next[slotIndex] = id;
+      quickSlotsRef.current = next;
+      return next;
+    });
+  }, []);
 
   const recycleBlock = useCallback(
     (track: TrackId, variant: Variant, rare: boolean) => {
@@ -1257,7 +1310,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       if (!stock) return;
       const offer = stock.offers.find((o) => o.uid === offerUid);
       if (!offer || offer.sold) return;
-      if (offer.kind === "consumable" && consumables.length >= MAX_CONSUMABLES) {
+      if (offer.kind === "consumable" && totalConsumables(consumablesRef.current) >= MAX_CONSUMABLES) {
         setShopMsg(`Mochila de itens cheia (${MAX_CONSUMABLES}/${MAX_CONSUMABLES}).`);
         return;
       }
@@ -1269,7 +1322,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       offer.sold = true;
       if (!infCoins) addCoins(-offer.cost);
       if (offer.kind === "consumable") {
-        setConsumables((prev) => [...prev, offer.consumableId]);
+        const next: ConsumableInventory = {
+          ...consumablesRef.current,
+          [offer.consumableId]: (consumablesRef.current[offer.consumableId] ?? 0) + 1,
+        };
+        consumablesRef.current = next;
+        setConsumables(next);
       } else if (offer.kind === "block") {
         giveBlock(offer.track, offer.rare, offer.variant, 1);
         recordBlockCollected(offer.track, offer.rare, offer.variant);
@@ -1290,7 +1348,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
       setShopTick((t) => t + 1);
       playTrack("synth");
     },
-    [addCoins, consumables.length, giveBlock, recordBlockCollected],
+    [addCoins, giveBlock, recordBlockCollected],
   );
 
   const rerollShop = useCallback(() => {
@@ -1311,16 +1369,19 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
   }, [addCoins]);
 
   const sellShopConsumable = useCallback(
-    (index: number) => {
-      const id = consumables[index];
-      if (!id) return;
+    (id: ConsumableId) => {
+      const cur = consumablesRef.current[id] ?? 0;
+      if (cur <= 0) return;
       const val = sellConsumableValue(id, floorRef.current.level);
-      setConsumables((prev) => prev.filter((_, i) => i !== index));
+      const next: ConsumableInventory = { ...consumablesRef.current, [id]: cur - 1 };
+      if ((next[id] ?? 0) <= 0) delete next[id];
+      consumablesRef.current = next;
+      setConsumables(next);
       addCoins(val);
       setShopMsg(`Vendido ${getConsumable(id).name} (+${val} ♪)`);
       playTrack("hat");
     },
-    [addCoins, consumables],
+    [addCoins],
   );
 
   const sellShopBlock = useCallback(
@@ -3745,7 +3806,7 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               onClick={() => setInvOpen(true)}
               className="rounded-sm border border-neon-yellow bg-neon-yellow/10 px-3 py-2 font-pixel text-[9px] uppercase text-neon-yellow"
             >
-              INV ({consumables.length})
+              INV ({totalConsumables(consumables)})
             </button>
             <button
               type="button"
@@ -3819,10 +3880,27 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
               dashReady={dashReady}
               dashProgress={dashProgress}
               onDash={triggerDash}
-              quickItemIcon={consumables[0] ? getConsumable(consumables[0]).icon : undefined}
-              quickItemColor={consumables[0] ? getConsumable(consumables[0]).color : undefined}
-              onQuickItem={() => {
-                if (consumables.length > 0) useConsumable(0);
+              slot1={
+                quickSlots[0]
+                  ? {
+                      icon: getConsumable(quickSlots[0]).icon,
+                      color: getConsumable(quickSlots[0]).color,
+                      count: consumables[quickSlots[0]] ?? 0,
+                    }
+                  : null
+              }
+              slot2={
+                quickSlots[1]
+                  ? {
+                      icon: getConsumable(quickSlots[1]).icon,
+                      color: getConsumable(quickSlots[1]).color,
+                      count: consumables[quickSlots[1]] ?? 0,
+                    }
+                  : null
+              }
+              onTriggerSlot={(idx) => {
+                const id = quickSlots[idx];
+                if (id) useConsumable(id);
               }}
             />
             <MobileHUD
@@ -3986,10 +4064,12 @@ export function NeonDungeon({ onRunFinish, onExitToHub }: NeonDungeonProps = {})
             consumables={consumables}
             relics={relics}
             blocks={blockInv}
+            quickSlots={quickSlots}
             coins={coins}
             infiniteCoins={!!cheats.CM7}
             infiniteBlocks={!!cheats.CM1}
             onUseConsumable={useConsumable}
+            onAssignQuickSlot={assignQuickSlot}
             onRecycleBlock={recycleBlock}
             onOpenMix={() => {
               setInvOpen(false);

@@ -2,6 +2,38 @@ import type { TrackId } from "@/lib/chiptune";
 import { TRACKS, VARIANTS, blockTag, type Variant } from "../tracks";
 
 export type ConsumableId = "heal_cell" | "overdrive_battery" | "ghost_capsule" | "phase_key";
+export type ConsumableInventory = Partial<Record<ConsumableId, number>>;
+
+export const totalConsumables = (inv: ConsumableInventory): number =>
+  Object.values(inv).reduce((acc, n) => acc + (n ?? 0), 0);
+
+/** Descricao detalhada dos efeitos de cada bloco (A/A+, B/B+, C/C+) para o modal de detalhes. */
+export const BLOCK_DETAIL_DESC: Record<string, { title: string; traits: string[]; effect: string }> = {
+  "kick:0:0": { title: "Kick A — Pesado", traits: ["Trilha: KICK", "Tipo: Base (A)", "Dano: 12"], effect: "Disparo frontal pesado de alto impacto em linha reta." },
+  "kick:0:1": { title: "Kick A+ — Perfurador", traits: ["Trilha: KICK", "Tipo: Plus (+)", "Perfura +20%/alvo"], effect: "Atravessa múltiplos inimigos aumentando o dano a cada alvo perfurado." },
+  "kick:1:0": { title: "Kick B — Sub-Kick", traits: ["Trilha: KICK", "Tipo: Variação (B)", "3 ricochetes"], effect: "Dispara 2 projéteis em ângulo que ricocheteiam nas paredes." },
+  "kick:1:1": { title: "Kick B+ — Ricochete Crescente", traits: ["Trilha: KICK", "Tipo: Plus (+)", "5 ricochetes (+30%)"], effect: "Cada ricochete aumenta o dano e a velocidade do projétil." },
+  "kick:2:0": { title: "Kick C — Explosivo", traits: ["Trilha: KICK", "Tipo: Variação (C)", "Dano em área"], effect: "Bomba lenta que detona em explosão circular ao impactar ou expirar." },
+  "kick:2:1": { title: "Kick C+ — Fragmentação", traits: ["Trilha: KICK", "Tipo: Plus (+)", "6 estilhaços"], effect: "Explosão em área que libera 6 estilhaços radiais ao detonar." },
+  "snare:0:0": { title: "Snare A — Pulso Slow", traits: ["Trilha: SNARE", "Tipo: Base (A)", "Slow 2.0s"], effect: "Onda circular que desacelera inimigos na área sem empurrá-los." },
+  "snare:0:1": { title: "Snare A+ — Criopulso", traits: ["Trilha: SNARE", "Tipo: Plus (+)", "Congela 0.45s"], effect: "Onda criogênica que congela inimigos brevemente e aplica lentidão." },
+  "snare:1:0": { title: "Snare B — Escudo", traits: ["Trilha: SNARE", "Tipo: Variação (B)", "+2 Vida Fantasma"], effect: "Concede Vida Fantasma quebrável enquanto o cursor do BPM estiver neste bloco." },
+  "snare:1:1": { title: "Snare B+ — Contra-Ataque", traits: ["Trilha: SNARE", "Tipo: Plus (+)", "+3 Vida Fantasma"], effect: "Vida Fantasma reforçada que libera pulso de contra-ataque ao absorver dano." },
+  "snare:2:0": { title: "Snare C — Marca", traits: ["Trilha: SNARE", "Tipo: Variação (C)", "+40% dano recebido"], effect: "Marca inimigos próximos por 3s, amplificando todo dano recebido." },
+  "snare:2:1": { title: "Snare C+ — Ressonância", traits: ["Trilha: SNARE", "Tipo: Plus (+)", "+65% + cadeia"], effect: "Inimigos marcados recebem +65% de dano e explodem ao morrer espalhando a marca." },
+  "hat:0:0": { title: "Hat A — Leque", traits: ["Trilha: HAT", "Tipo: Base (A)", "3 projéteis rápidos"], effect: "Rajada rápida em leque triplo de alta velocidade." },
+  "hat:0:1": { title: "Hat A+ — Rajada de 5", traits: ["Trilha: HAT", "Tipo: Plus (+)", "5 projéteis ultrarrápidos"], effect: "Leque amplo de 5 tiros ultrarrápidos com dano elevado." },
+  "hat:1:0": { title: "Hat B — Impulso", traits: ["Trilha: HAT", "Tipo: Variação (B)", "+40% vel. + flancos"], effect: "Pico curto de agilidade (+40% velocidade) e 2 agulhas laterais rápidas." },
+  "hat:1:1": { title: "Hat B+ — Turbo Fantasma", traits: ["Trilha: HAT", "Tipo: Plus (+)", "+60% vel. + 1 Fantasma"], effect: "Pico alto de agilidade, +1 Vida Fantasma no passo e 2 pós-imagens explosivas." },
+  "hat:2:0": { title: "Hat C — Teleguiado", traits: ["Trilha: HAT", "Tipo: Variação (C)", "2 projéteis homing"], effect: "Dispara 2 triângulos teleguiados que perseguem o inimigo mais próximo." },
+  "hat:2:1": { title: "Hat C+ — Enxame", traits: ["Trilha: HAT", "Tipo: Plus (+)", "4 projéteis homing"], effect: "Enxame de 4 projéteis teleguiados rápidos com alta precisão." },
+  "synth:0:0": { title: "Synth A — Poça Sonora", traits: ["Trilha: SYNTH", "Tipo: Base (A)", "Dano contínuo 2s"], effect: "Cria uma poça de energia que causa dano periódico em área." },
+  "synth:0:1": { title: "Synth A+ — Poça Expansiva", traits: ["Trilha: SYNTH", "Tipo: Plus (+)", "Expande + Burn 2.5s"], effect: "Poça que cresce continuamente e deixa dano residual nos inimigos." },
+  "synth:1:0": { title: "Synth B — Laser", traits: ["Trilha: SYNTH", "Tipo: Variação (B)", "Feixe duplo"], effect: "Dispara feixes laser contínuos perfurantes para frente e para trás." },
+  "synth:1:1": { title: "Synth B+ — Cruz Laser", traits: ["Trilha: SYNTH", "Tipo: Plus (+)", "4 feixes giratórios"], effect: "Cruz de 4 feixes laser que giram varrendo a arena." },
+  "synth:2:0": { title: "Synth C — Vamp Bass", traits: ["Trilha: SYNTH", "Tipo: Variação (C)", "10% chance cura"], effect: "Orbes teleguiados com chance de restaurar +1 HP ao abater inimigos." },
+  "synth:2:1": { title: "Synth C+ — Sifão", traits: ["Trilha: SYNTH", "Tipo: Plus (+)", "25% cura / +3 ♪"], effect: "Alta chance de drenar vida; se o HP estiver cheio, converte em +3 notas douradas." },
+};
 
 export type RelicId =
   | "note_magnet"

@@ -3,6 +3,12 @@ import type { Orientation, TouchInput } from "./types";
 
 type Stick = { id: number; ox: number; oy: number; x: number; y: number };
 
+type QuickSlotView = {
+  icon: string;
+  color: string;
+  count: number;
+} | null;
+
 type Props = {
   orientation: Orientation;
   input: React.MutableRefObject<TouchInput>;
@@ -10,9 +16,9 @@ type Props = {
   dashReady: boolean;
   dashProgress: number;
   onDash: () => void;
-  quickItemIcon?: string | undefined;
-  quickItemColor?: string | undefined;
-  onQuickItem?: () => void;
+  slot1: QuickSlotView;
+  slot2: QuickSlotView;
+  onTriggerSlot: (slotIndex: 0 | 1) => void;
 };
 
 const MAX_R = 50;
@@ -30,9 +36,9 @@ export function TouchControls({
   dashReady,
   dashProgress,
   onDash,
-  quickItemIcon,
-  quickItemColor,
-  onQuickItem,
+  slot1,
+  slot2,
+  onTriggerSlot,
 }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const moveRef = useRef<Stick | null>(null);
@@ -180,37 +186,48 @@ export function TouchControls({
           <span className="mt-0.5 text-[5px]">{dashReady ? "DASH" : `${dashPct}%`}</span>
         </button>
 
-        {/* Botão 2 (Superior-Esquerdo): Atalho rápido do 1º consumível da mochila */}
+        {/* Botão 2 (Superior-Esquerdo): Atalho 1 */}
         <button
           type="button"
           onPointerDown={(e) => {
             e.stopPropagation();
-            if (quickItemIcon && onQuickItem) onQuickItem();
+            if (slot1 && slot1.count > 0) onTriggerSlot(0);
           }}
           className="pointer-events-auto absolute left-4 top-8 flex h-11 w-11 flex-col items-center justify-center rounded-full border font-pixel text-[6px] uppercase transition-transform active:scale-90"
           style={{
-            borderColor: quickItemIcon ? (quickItemColor ?? "#ffe23d") : "#334155",
-            color: quickItemIcon ? (quickItemColor ?? "#ffe23d") : "#475569",
-            background: quickItemIcon ? "rgba(15, 23, 42, 0.78)" : "rgba(15, 23, 42, 0.45)",
-            boxShadow: quickItemIcon ? `0 0 10px ${quickItemColor ?? "#ffe23d"}44` : "none",
+            borderColor: slot1 && slot1.count > 0 ? slot1.color : "#334155",
+            color: slot1 && slot1.count > 0 ? slot1.color : "#475569",
+            background: slot1 && slot1.count > 0 ? "rgba(15, 23, 42, 0.82)" : "rgba(15, 23, 42, 0.45)",
+            boxShadow: slot1 && slot1.count > 0 ? `0 0 10px ${slot1.color}44` : "none",
           }}
-          aria-label="Usar item rápido"
+          aria-label="Atalho 1"
         >
-          <span className="text-[10px] leading-none">{quickItemIcon ?? "·"}</span>
-          <span className="mt-0.5 text-[5px]">{quickItemIcon ? "ITEM" : "ALT1"}</span>
+          <span className="text-[10px] leading-none">{slot1 ? slot1.icon : "·"}</span>
+          <span className="mt-0.5 text-[5px]">
+            {slot1 ? `x${slot1.count}` : "AT1"}
+          </span>
         </button>
 
-        {/* Botão 3 (Esquerdo-Inferior): Slot extra reservado para habilidade futura */}
+        {/* Botão 3 (Esquerdo-Inferior): Atalho 2 */}
         <button
           type="button"
           onPointerDown={(e) => {
             e.stopPropagation();
+            if (slot2 && slot2.count > 0) onTriggerSlot(1);
           }}
-          className="pointer-events-auto absolute left-0 bottom-5 flex h-11 w-11 flex-col items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/45 font-pixel text-[5px] uppercase text-slate-500"
-          aria-label="Habilidade extra"
+          className="pointer-events-auto absolute left-0 bottom-5 flex h-11 w-11 flex-col items-center justify-center rounded-full border font-pixel text-[6px] uppercase transition-transform active:scale-90"
+          style={{
+            borderColor: slot2 && slot2.count > 0 ? slot2.color : "#334155",
+            color: slot2 && slot2.count > 0 ? slot2.color : "#475569",
+            background: slot2 && slot2.count > 0 ? "rgba(15, 23, 42, 0.82)" : "rgba(15, 23, 42, 0.45)",
+            boxShadow: slot2 && slot2.count > 0 ? `0 0 10px ${slot2.color}44` : "none",
+          }}
+          aria-label="Atalho 2"
         >
-          <span className="text-[9px] leading-none">◇</span>
-          <span className="mt-0.5">ALT2</span>
+          <span className="text-[10px] leading-none">{slot2 ? slot2.icon : "·"}</span>
+          <span className="mt-0.5 text-[5px]">
+            {slot2 ? `x${slot2.count}` : "AT2"}
+          </span>
         </button>
       </div>
 

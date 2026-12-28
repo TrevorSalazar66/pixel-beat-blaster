@@ -10,19 +10,21 @@ import {
   type Variant,
 } from "./tracks";
 import {
+  CONSUMABLE_DEFS,
   MAX_CONSUMABLES,
-  getConsumable,
   rerollPrice,
   sellBlockValue,
   sellConsumableValue,
+  totalConsumables,
   type ConsumableId,
+  type ConsumableInventory,
   type ShopOffer,
 } from "./dungeon/items";
 
 type Props = {
   level: number;
   coins: number;
-  consumables: ConsumableId[];
+  consumables: ConsumableInventory;
   blocks: BlockInventory;
   offers: ShopOffer[];
   rerolls: number;
@@ -31,7 +33,7 @@ type Props = {
   infiniteBlocks?: boolean;
   onBuy: (offerUid: string) => void;
   onReroll: () => void;
-  onSellConsumable: (index: number) => void;
+  onSellConsumable: (id: ConsumableId) => void;
   onSellBlock: (track: TrackId, variant: Variant, rare: boolean) => void;
   onClose: () => void;
 };
@@ -56,6 +58,8 @@ export function ShopModal({
   const rrCost = rerollPrice(level, rerolls);
   const canReroll = infiniteCoins || coins >= rrCost;
 
+  const ownedConsumables = CONSUMABLE_DEFS.filter((c) => (consumables[c.id] ?? 0) > 0);
+  const totalCons = totalConsumables(consumables);
   const ownedBlocks = TRACKS.flatMap((t) =>
     ALL_BLOCK_SPECS.map(({ variant, rare }) => ({
       track: t,
@@ -119,7 +123,7 @@ export function ShopModal({
                 : "border-muted text-muted-foreground"
             }`}
           >
-            Vender ({consumables.length + ownedBlocks.length})
+            Vender ({ownedConsumables.length + ownedBlocks.length})
           </button>
         </div>
 
@@ -129,7 +133,7 @@ export function ShopModal({
           {tab === "buy" ? (
             <div className="flex flex-col gap-2">
               {offers.map((o) => {
-                const bagFull = o.kind === "consumable" && consumables.length >= MAX_CONSUMABLES;
+                const bagFull = o.kind === "consumable" && totalCons >= MAX_CONSUMABLES;
                 const canAfford = infiniteCoins || coins >= o.cost;
                 const disabled = o.sold || !canAfford || bagFull;
                 return (
@@ -179,7 +183,7 @@ export function ShopModal({
                 Venda itens e blocos reservas abaixo do preço de mercado para fazer notas extras.
               </p>
 
-              {consumables.length === 0 && ownedBlocks.length === 0 && (
+              {ownedConsumables.length === 0 && ownedBlocks.length === 0 && (
                 <p className="py-6 text-center font-pixel text-[7px] text-muted-foreground">
                   {infiniteBlocks
                     ? "CM1 ativo: blocos infinitos não podem ser vendidos."
@@ -187,18 +191,19 @@ export function ShopModal({
                 </p>
               )}
 
-              {consumables.map((id, idx) => {
-                const def = getConsumable(id);
-                const val = sellConsumableValue(id, level);
+              {ownedConsumables.map((def) => {
+                const count = consumables[def.id] ?? 0;
+                const val = sellConsumableValue(def.id, level);
                 return (
                   <div
-                    key={`sell-c-${id}-${idx}`}
+                    key={`sell-c-${def.id}`}
                     className="flex items-center justify-between gap-2 rounded-md border bg-background/75 p-2.5"
                     style={{ borderColor: `${def.color}55` }}
                   >
                     <div className="min-w-0">
                       <div className="font-pixel text-[8px]" style={{ color: def.color }}>
-                        {def.icon} {def.name}
+                        {def.icon} {def.name}{" "}
+                        <span className="text-muted-foreground">x{count}</span>
                       </div>
                       <div className="mt-0.5 font-pixel text-[6px] text-muted-foreground">
                         Consumível
@@ -206,7 +211,7 @@ export function ShopModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onSellConsumable(idx)}
+                      onClick={() => onSellConsumable(def.id)}
                       className="shrink-0 rounded-sm border border-neon-yellow/80 px-2.5 py-1.5 font-pixel text-[7px] uppercase text-neon-yellow"
                     >
                       +{val} ♪

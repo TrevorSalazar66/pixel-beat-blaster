@@ -12,7 +12,8 @@ export type CheatCode =
   | "CM7"
   | "CM8"
   | "CM9"
-  | "CM10";
+  | "CM10"
+  | "CM11";
 
 export type CheatDef = {
   code: CheatCode;
@@ -34,6 +35,7 @@ export const CHEAT_DEFS: CheatDef[] = [
   { code: "CM8", label: "Inimigos 1.5x (vida/dano/velocidade)", toggle: true },
   { code: "CM9", label: "Sem limite de inimigos por sala", toggle: true },
   { code: "CM10", label: "Inimigos 0.5x (vida/dano/velocidade)", toggle: true },
+  { code: "CM11", label: "Todos os itens, relíquias e blocos (x999)", toggle: false },
 ];
 
 export type CheatState = Partial<Record<CheatCode, boolean>>;
